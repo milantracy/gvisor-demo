@@ -49,9 +49,7 @@ TERM_LINES = 24
 # Chromium needs the network. The sentry still handles every socket call.
 FLAGS = ("--in-sandbox-cgroup=v2", "--allow-suid", "--network=host")
 VIDEO = "https://www.youtube.com/watch?v=Aq5WXmQQooo"
-# Chromium run time with --auto and --kiosk.
-CHROMIUM_S = 30
-KIOSK_CHROMIUM_S = 15
+KIOSK_CHROMIUM_S = 15  # Chromium run time with --kiosk
 INTRO_S = 3  # --kiosk: seconds to show the intro card
 BAR_ROWS = 2
 CLOSE_KEYS = (b"q", b"\x03")
@@ -342,8 +340,7 @@ def run(rs, ref, args, results):
         Return the seconds it played and the peak private memory.
         """
         cols, rows = shutil.get_terminal_size()
-        seconds = (KIOSK_CHROMIUM_S if args.kiosk else
-                   CHROMIUM_S if args.auto else None)
+        seconds = KIOSK_CHROMIUM_S if args.kiosk else None
         kernel = state["kernel"]
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ,

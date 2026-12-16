@@ -10,7 +10,6 @@ Usage: sudo ./demo.py [all|intro|anywhere|systemd|startup|churn|cr|density|summa
 import argparse
 import fcntl
 import hashlib
-import io
 import json
 import os
 import pwd
@@ -140,14 +139,13 @@ if __name__ == "__main__":
 
 sys.path.insert(0, str(HERE))  # also works under `python3 -I`
 
-from rich.console import Console  # noqa: E402
-
 from gvdemo.hostmon import limit_node, remove_cgroup  # noqa: E402
 from gvdemo.runsc import Runsc  # noqa: E402
 from gvdemo.scenes import SCENES  # noqa: E402
 from gvdemo.activity import activity  # noqa: E402
-from gvdemo.ui import (ACTIVITY, FRAME, HEADER, START, TITLE,  # noqa: E402
-                       SceneNav, ask_next, console, watch_resize)
+from gvdemo.ui import (ACTIVITY, FRAME, HEADER, KIOSK_DELAY_S,  # noqa: E402
+                       START, TITLE, SceneNav, ask_next, console,
+                       watch_resize)
 
 
 def parse_size(text):
@@ -224,16 +222,10 @@ def main():
     ap.add_argument("--activity-width", type=int, metavar="N",
                     help="width of the side panel (default: what is left "
                          "beyond 130 columns, 56 to 90)")
-    ap.add_argument("--svg", metavar="DIR",
-                    help="save each scene's final screen as DIR/<scene>.svg")
-    ap.add_argument("--auto", type=float, default=0,
-                    help="advance scenes after N seconds instead of Enter")
     ap.add_argument("--kiosk", action="store_true",
                     help="run the scenes in a loop, unattended, moving on "
-                         "after --kiosk-delay seconds; Ctrl-C stops")
-    ap.add_argument("--kiosk-delay", type=float, default=7, metavar="S",
-                    help="kiosk: seconds to show each finished scene "
-                         "(default 7)")
+                         f"after {KIOSK_DELAY_S} s on each finished scene; "
+                         "Ctrl-C stops")
     args = ap.parse_args()
 
     if os.geteuid() != 0:
@@ -244,9 +236,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
     watch_resize()
-    if args.kiosk:
-        args.auto = args.kiosk_delay
-    START["wait"] = not args.auto
+    START["wait"] = not args.kiosk
     ACTIVITY["mode"] = args.activity
     TITLE["large"] = args.title_size == "large"
     ACTIVITY["width"] = args.activity_width
@@ -310,14 +300,6 @@ def main():
                 with console.status("Cleaning up after the failure…"):
                     rs.cleanup()
                     rs.root.mkdir(parents=True, exist_ok=True)
-            if args.svg and nav is None:
-                rec = Console(record=True, width=console.width,
-                              file=io.StringIO(), force_terminal=True)
-                for r in FRAME:
-                    rec.print(r)
-                os.makedirs(args.svg, exist_ok=True)
-                rec.save_svg(os.path.join(args.svg, f"{s}.svg"),
-                             title=f"gVisor demo · {s}")
             last = i == len(scenes) - 1
             upcoming = scenes[0] if args.kiosk and last else \
                 None if last else scenes[i + 1]

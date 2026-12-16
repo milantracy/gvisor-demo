@@ -57,9 +57,7 @@ To run the tests: `uv run python -m unittest discover tests`.
 ```
 sudo ./demo.py              # all scenes
 sudo ./demo.py startup cr   # some scenes
-sudo ./demo.py --auto 4     # next scene after 4 s
 sudo ./demo.py --kiosk      # loop without a presenter, 7 s per scene
-sudo ./demo.py --svg out/   # also save each final screen as SVG
 sudo ./demo.py --no-limit   # let sandboxes use the full host
 ```
 

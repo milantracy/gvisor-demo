@@ -1,4 +1,4 @@
-"""Rendering helpers. Scenes print through out(), so --svg can replay them."""
+"""Rendering helpers. Scenes print through out(), so the screen can redraw."""
 
 import contextlib
 import os
@@ -28,6 +28,7 @@ GV = "green3"     # gVisor colour
 KATA = "orange3"  # Kata colour
 
 console = Console()
+KIOSK_DELAY_S = 7  # --kiosk: seconds to show a finished scene
 FRAME = []  # The screen at the end of the current scene.
 # The scene heading. The live view draws it, so a resize can redraw it.
 HEADER = []
@@ -339,8 +340,8 @@ class Large:
         text = self.text.copy()
         text.justify = "center"
         half = options.max_width // 2
-        # SVG export and pipes get normal size.
-        if not TITLE["large"] or not console.is_terminal or console.record:
+        # Pipes get normal size.
+        if not TITLE["large"] or not console.is_terminal:
             yield text
             return
         if text.cell_len > half:
@@ -540,18 +541,18 @@ def _wait_animated(render, moving, prompt, until=None):
 def ask_next(args, last=False, upcoming=None, note="", first=False):
     """Return "next", "back", "again" or "quit".
 
-    With --auto, show a countdown and then return "next".
+    With --kiosk, show a countdown and then return "next".
     """
     animate = ANIMATE.pop("render", None)
     moving = ANIMATE.pop("moving", lambda: False)
-    if args.auto and animate:
+    if args.kiosk and animate:
         _wait_animated(animate, moving, lambda left: (
             f"[{MUTED}]{note}Next: [bold white]{upcoming or 'finish'}[/] in "
             f"{max(0, left):.0f} s · Ctrl-C to stop[/]"),
-            until=time.monotonic() + args.auto)
+            until=time.monotonic() + KIOSK_DELAY_S)
         return "next"
-    if args.auto:
-        end = time.monotonic() + args.auto
+    if args.kiosk:
+        end = time.monotonic() + KIOSK_DELAY_S
         with console.status("") as status:
             while (left := end - time.monotonic()) > 0:
                 status.update(
