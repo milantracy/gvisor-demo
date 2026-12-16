@@ -15,6 +15,7 @@ Debian.
     ```
     sudo apt install busybox-static zstd
     curl -LsSf https://astral.sh/uv/install.sh | sh
+    export PATH="$HOME/.local/bin:$PATH"   # uv is in ~/.local/bin
     ```
 
 2.  Install `runsc` (see the
@@ -29,19 +30,20 @@ Debian.
     rm -f gvisor.tar.zstd gvisor.tar.zstd.sha512
     ```
 
-3.  Get the demo and run it:
+3.  Get the demo, make its Python environment, and run it:
 
     ```
     git clone https://github.com/milantracy/gvisor-demo.git
     cd gvisor-demo
-    sudo ./demo.py
+    uv sync          # makes .venv with the dependencies from uv.lock
+    sudo ./demo.py   # runs in .venv
     ```
 
-On each start, `demo.py` makes sure that `.venv` matches `uv.lock`, with
-`uv sync`. The demo then runs in `.venv`. If you own the clone, uv runs as
-you under `sudo`, so you own `.venv`. If root owns the clone, or the owner
-has no home directory, uv runs as root: install uv for root. After the
-first start, the demo does not need network access to start.
+If `.venv` does not match `uv.lock`, `demo.py` runs `uv sync` again before
+it starts. Under `sudo`, uv runs as the owner of the clone, so `.venv`
+stays yours. If root owns the clone, or the owner has no home directory,
+uv runs as root: install uv for root. After `uv sync`, the demo does not
+need network access to start.
 
 Use a terminal of at least 110×45.
 
