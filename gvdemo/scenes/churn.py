@@ -17,7 +17,7 @@ from ..ui import (FRAME, GV, bar, big_number, box_title, console, fmt_ms,
 
 
 def workers(n):
-    """A level's label: "1 worker", "20 workers at once"."""
+    """Return the label of a level."""
     return "1 worker" if n == 1 else f"{n} workers at once"
 
 
@@ -29,20 +29,18 @@ def run(rs, ref, args, results):
     b = make_bundle(rs.workdir, "churn", "echo ready")
     levels = [int(x) for x in args.churn_levels.split(",") if x.strip()]
     ncpu = cpu_capacity()
-    scale = {}  # "bar": the rate bars' full length, once fixed
-    rows = []  # one dict per finished level
-    # The level running now: its sandboxes so far, as (ready_at, create→ready
-    # ms, ready→destroyed ms).
+    scale = {}  # "bar": the full bar length, once it is fixed
+    rows = []  # one dict for each finished level
+    # lives: (ready_at, create→ready ms, ready→destroyed ms) per sandbox.
     cur = {"level": None, "t0": 0.0, "lives": [], "stop": None}
     lock = threading.Lock()
-    # How the scene works, in bullets at the bottom of the progress box.
     rules = Text("\n".join(f"• {x}" for x in (
         f"Each level runs for {args.churn_seconds:g} seconds",
         "Each worker creates a sandbox, waits until it is destroyed, then "
         "creates the next")), style="bright_white")
 
     def life_stats(lives, stop=None):
-        """p50s of a level's sandboxes, and its rate, from (ready_at, s, d)."""
+        """Return the count and the p50 and p95 times of a level."""
         inside = [(s, d) for ready_at, s, d in lives
                   if stop is None or ready_at <= stop]
         if not inside:
@@ -55,7 +53,6 @@ def run(rs, ref, args, results):
 
     def body():
         W = main_width()
-        # Progress through the levels, and through the current one.
         head = Table.grid(padding=(0, 2), expand=True)
         head.add_column(no_wrap=True)
         head.add_column(ratio=1)
@@ -64,7 +61,6 @@ def run(rs, ref, args, results):
             lives = list(cur["lives"])
         secs = args.churn_seconds
         if cur["level"] is not None:
-            # The level running now: its count so far, and its time so far.
             elapsed = min(secs, time.monotonic() - cur["t0"])
             frac = elapsed / secs
             n = sum(1 for r, _, _ in lives if r <= cur["t0"] + secs)
@@ -72,7 +68,7 @@ def run(rs, ref, args, results):
             note = f"with {workers(cur['level'])}"
             step = f"level {len(rows) + 1} / {len(levels)}"
         else:
-            # Between levels, the last one; when all are done, the best one.
+            # Between levels, show the last level. At the end, show the best.
             done = len(rows) == len(levels)
             last = None
             if rows:
@@ -88,7 +84,6 @@ def run(rs, ref, args, results):
             step = f"level {len(rows)} / {len(levels)}"
         when = (f"{secs:g} seconds" if elapsed >= secs
                 else f"{elapsed:.1f} seconds")
-        # The count in big digits, its words in three lines beside it.
         headline = Table.grid(padding=(0, 3))
         headline.add_column()
         headline.add_column(vertical="middle")
@@ -99,8 +94,7 @@ def run(rs, ref, args, results):
                           ("in ", "bold bright_white"), (when, "bold cyan"),
                           "\n", (note, "white")))
         count = Text(step, style="white")
-        # The bar takes what the label and the step leave (panel edges 4,
-        # column gaps 4).
+        # Panel edges use 4 cells and column gaps use 4.
         room = W - 4 - 4 - label.cell_len - count.cell_len
         head.add_row(label, meter(frac, max(10, room), GV), count)
         progress = Panel(Group(headline, Text(""), head, Text(""), rules),
@@ -109,8 +103,10 @@ def run(rs, ref, args, results):
         return Group(progress, chart(W))
 
     def nice_ceiling(x):
-        """The bars' full length: the first 1, 2 or 5 × 10^k at or above x.
-        Scaling to the peak itself would draw a lone bar full length."""
+        """Return the first 1, 2 or 5 × 10^k at or above x.
+
+        The peak itself is not used: a lone bar would then fill the width.
+        """
         k = 1
         while True:
             for m in (1, 2, 5):
@@ -119,11 +115,13 @@ def run(rs, ref, args, results):
             k *= 10
 
     def bar_scale(peak, live):
-        """The bars' full length, fixed once the first level is done, so
-        finished bars never move. It is the most this host could reach:
-        its CPUs over the CPU one sandbox costs, measured with 1 worker
-        (more workers only add contention). Until then the first level's
-        live numbers give it. If a level still beats it, it grows."""
+        """Return the full bar length.
+
+        It is the host's CPUs divided by the CPU cost of one sandbox, from the
+        first level (1 worker: more workers only add contention). Finished
+        bars do not move, unless a later level is faster: then the length
+        grows.
+        """
         if "bar" not in scale:
             first = rows[0] if rows else live
             if not first or first["rate"] <= 0 or first["cpu"] <= 0:
@@ -136,13 +134,11 @@ def run(rs, ref, args, results):
         return scale["bar"]
 
     def live_row():
-        """The running level's numbers so far, or None. Its rate is the
-        sandboxes ready so far over the time so far, so the bar grows in real
-        time and settles on the level's final rate."""
+        """Return the running level's numbers so far, or None."""
         if cur["level"] is None:
             return None
         elapsed = min(args.churn_seconds, time.monotonic() - cur["t0"])
-        if elapsed < 0.5:  # too few sandboxes yet for a steady rate
+        if elapsed < 0.5:  # too few sandboxes for a steady rate
             return None
         with lock:
             st = life_stats(list(cur["lives"]),
@@ -154,10 +150,9 @@ def run(rs, ref, args, results):
                 "cpu": (cpu_busy_s() - cur["b0"]) / elapsed}
 
     def chart(W):
-        """One bar per level: sandboxes created and destroyed per second.
-        The running level's bar is updated live."""
+        """Show one rate bar per level."""
         lw = max(len(workers(lv)) for lv in levels)
-        bw = max(10, W - 4 - lw - 7 - 54 - 6)  # room for the text columns
+        bw = max(10, W - 4 - lw - 7 - 54 - 6)
         live = live_row()
         shown = rows + ([live] if live else [])
         peak = max((r["rate"] for r in shown), default=0)
@@ -173,13 +168,12 @@ def run(rs, ref, args, results):
                       bar(r["rate"], scale, bw,
                           GV if best else "bright_white"),
                       Text(f"{r['rate']:.0f}/s", style="bold white"),
-                      Text.assemble(  # times in cyan, as in the other scenes
+                      Text.assemble(
                           "ready ", (fmt_ms(r["start"]), "bold cyan"),
                           " · destroyed ",
                           (f"+{fmt_ms(r['destroy'])}", "bold cyan"),
                           f" · {r['cpu']:.1f} CPUs"))
         for lv in levels[len(shown):]:
-            # Levels not run yet are grey; they turn white once they start.
             g.add_row(Text(workers(lv), style="grey50"), Text(""),
                       Text("…", style="grey50"), "")
         lines = [g]
@@ -199,7 +193,7 @@ def run(rs, ref, args, results):
         return with_activity(body())
 
     def level(n, idx):
-        """Run n workers for args.churn_seconds; return that level's numbers."""
+        """Run n workers for args.churn_seconds and return the numbers."""
         seq = iter(range(10**6))
         with lock:
             cur.update(level=n, lives=[])
@@ -211,14 +205,12 @@ def run(rs, ref, args, results):
             while time.monotonic() < stop:
                 with lock:
                     k = next(seq)
-                # Fixed-width IDs: no ID is a prefix of another.
+                # Use fixed-width IDs, so no ID is a prefix of another.
                 launched = time.monotonic()
                 ms = time_to_ready(rs, b, f"ch{idx:02d}-{k:06d}")
-                # time_to_ready returns once `runsc run` has returned: the
-                # app has exited and the sandbox has been destroyed.
+                # When time_to_ready returns, the sandbox is destroyed.
                 life = (time.monotonic() - launched) * 1000
                 if ms:
-                    # Count a sandbox by when it became ready.
                     with lock:
                         cur["lives"].append((launched + ms / 1000, ms,
                                              life - ms))
@@ -228,9 +220,9 @@ def run(rs, ref, args, results):
             t.start()
         while time.monotonic() < stop:
             time.sleep(0.1)
-        b1 = cpu_busy_s()  # CPU over the window, not the drain after it
+        b1 = cpu_busy_s()  # do not count the drain after the window
         for t in threads:
-            t.join()  # let in-flight sandboxes finish; they don't count
+            t.join()  # sandboxes that finish late do not count
         with lock:
             st = life_stats(cur["lives"], stop)
         st = st or {"n": 0, "start": 0, "start95": 0, "destroy": 0, "life": 0}
@@ -240,14 +232,14 @@ def run(rs, ref, args, results):
                 "destroy": st["destroy"], "life": st["life"],
                 "cpu": (b1 - b0) / args.churn_seconds}
 
-    wait_to_start(render)  # everything is prepared: start on Enter
+    wait_to_start(render)
     with scene_live(render, refresh_per_second=8) as live:
         for i, n in enumerate(levels):
             activity.note(f"level {n}: {n} workers for {args.churn_seconds:g} s")
             rows.append(level(n, i))
             cur["level"] = None
             live.update(render())
-            time.sleep(1)  # let the host settle before the next level
+            time.sleep(1)  # let the host become stable
         FRAME.append(render())
 
     results["churn"] = {"seconds_per_level": args.churn_seconds,

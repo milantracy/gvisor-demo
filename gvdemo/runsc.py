@@ -1,4 +1,4 @@
-"""Driving runsc: a thin CLI wrapper and busybox OCI bundles."""
+"""Run runsc and make busybox OCI bundles."""
 
 import json
 import shutil
@@ -21,8 +21,7 @@ class Runsc:
         activity.set_header(f"runsc {' '.join(self.flags)} <command>")
 
     def with_flags(self, *extra):
-        """The same runsc (same root and sandboxes) with extra global flags;
-        a flag given again (--network=host) replaces the one set before."""
+        """Return a copy with extra global flags. New flags replace old ones."""
         names = {f.split("=", 1)[0] for f in extra}
         other = Runsc.__new__(Runsc)
         other.__dict__.update(self.__dict__)
@@ -34,13 +33,10 @@ class Runsc:
         return [self.binary, *self.flags, *self.place(args)]
 
     def place(self, args):
-        """With a node limit, run each sandbox inside the limited cgroup.
+        """If a node limit is set, put each sandbox in the limited cgroup.
 
-        runsc puts a sandbox in the cgroup named by its spec's cgroupsPath
-        (by default /<container id>, at the cgroup root). Bundles are shared
-        by many sandboxes, so each sandbox gets its own small bundle: a
-        config.json pointing at the shared rootfs, with cgroupsPath
-        /<limit group>/<container id>.
+        Many sandboxes share a bundle, so each sandbox gets its own
+        config.json with its own cgroupsPath.
         """
         args = list(args)
         if not LIMIT["cgroup"] or "--bundle" not in args:
@@ -51,10 +47,7 @@ class Runsc:
         return args
 
     def _run(self, args, log=True, fail_note=None, **kw):
-        """subprocess.run of runsc, logged in the activity panel.
-
-        fail_note marks a failure as expected and names its reason.
-        """
+        """Run runsc and log it. fail_note explains an expected failure."""
         if not log:
             return subprocess.run(self.cmd(*args), stdin=subprocess.DEVNULL, **kw)
         token = activity.begin(list(args))
@@ -88,13 +81,13 @@ class Runsc:
         return self.output("list", "-quiet", log=log).split()
 
     def destroy(self, cid, log=True):
-        # kill fails harmlessly when the app has already exited.
+        # kill fails if the app has stopped. This is not a problem.
         self.call("kill", cid, "KILL", check=False, log=log,
                   fail_note="already stopped")
         self.call("delete", "-force", cid, check=False, log=log)
 
     def destroy_all(self):
-        """Kill and delete every sandbox, logged as a single step."""
+        """Kill and delete all sandboxes as one logged step."""
         ids = self.ids(log=False)
         if not ids:
             return 0
@@ -115,10 +108,10 @@ class Runsc:
 
 
 def make_bundle(workdir, name, script, tmpfs_mb=None, python=False):
-    """An OCI bundle whose rootfs is a single static busybox.
+    """Make an OCI bundle with a static busybox as its rootfs.
 
-    With python=True, script is a Python program instead, run by the host's
-    python3 from the host's /usr, mounted read-only.
+    If python is True, the host python3 runs script, from the host's /usr
+    mounted read-only.
     """
     b = Path(workdir) / "bundles" / name
     rootfs = b / "rootfs"
@@ -165,7 +158,7 @@ def make_bundle(workdir, name, script, tmpfs_mb=None, python=False):
 
 
 def sandbox_bundle(base, cid, cgroup):
-    """A per-sandbox bundle that shares base's rootfs and sets its cgroup."""
+    """Make a bundle for one sandbox that uses the rootfs of base."""
     base = Path(base)
     d = base / "ids" / cid
     d.mkdir(parents=True, exist_ok=True)
@@ -178,10 +171,10 @@ def sandbox_bundle(base, cid, cgroup):
 
 
 def time_to_ready(rs, bundle, cid, on_ready=None):
-    """Milliseconds from `runsc run` until the app prints its first line.
+    """Return the milliseconds from `runsc run` until the app prints "ready".
 
-    The bundle's app must print "ready" first; it then exits by itself.
-    on_ready, if given, is called the moment that line arrives.
+    The app must print "ready" first and then exit. on_ready, if given, is
+    called when that line arrives.
     """
     args = ["run", "--bundle", str(bundle), cid]
     token = activity.begin(args)

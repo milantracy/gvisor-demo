@@ -1,12 +1,11 @@
 #!/bin/bash
-# Boot systemd in a gVisor sandbox and run Chromium (Carbonyl) in it, on
-# this terminal, as the systemd scene does. Ctrl-C closes Chromium; the
-# sandbox is then removed.
+# Boot systemd in a gVisor sandbox and run Chromium (Carbonyl) in it.
+# Ctrl-C closes Chromium and removes the sandbox.
 #
 #   sudo tools/chromium.sh [URL]
 #
-# Needs the image that the systemd scene exports once to
-# /var/tmp/gvisor-demo/systemd-chromium/rootfs (run the scene first).
+# Run the systemd scene first. It exports the image to
+# /var/tmp/gvisor-demo/systemd-chromium/rootfs.
 set -euo pipefail
 
 URL=${1:-https://www.youtube.com/watch?v=Aq5WXmQQooo}
@@ -26,7 +25,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The demo's virtual environment, which demo.py creates on its first start.
 if [[ ! -x .venv/bin/python ]]; then
   echo "No .venv: run sudo ./demo.py once first." >&2
   exit 1
@@ -44,5 +42,5 @@ done
 r exec "$CID" systemd-run --pty --quiet --wait --unit=chromium \
   carbonyl --no-sandbox --autoplay-policy=no-user-gesture-required "$URL" ||
   true
-# Leave Carbonyl's screen modes: alternate screen, mouse reporting, cursor.
+# Reset Carbonyl's screen modes.
 printf '\e[?1049l\e[?1000l\e[?1002l\e[?1003l\e[?1006l\e[?25h'

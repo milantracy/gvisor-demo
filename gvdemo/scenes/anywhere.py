@@ -1,4 +1,4 @@
-"""Scene 1: gVisor runs on hosts where a microVM cannot."""
+"""Scene `anywhere`: gVisor runs on hosts where a microVM cannot."""
 
 import time
 
@@ -55,7 +55,7 @@ def run(rs, ref, args, results):
             parts.append(Text("Starting a gVisor sandbox on this host…",
                               style=MUTED))
         elif state["res"].returncode == 0:
-            # Grey output, with gVisor's own boot line picked out.
+            # Show the gVisor boot line in a different colour.
             output = Text(state["res"].stdout.rstrip(), style="grey62")
             output.highlight_regex(r"(?m)^.*Starting gVisor.*$", "cyan")
             parts.append(Panel(output,
@@ -70,7 +70,7 @@ def run(rs, ref, args, results):
     def render():
         return with_activity(body())
 
-    wait_to_start(render)  # everything is prepared: start on Enter
+    wait_to_start(render)
     with scene_live(render, refresh_per_second=8):
         b = make_bundle(rs.workdir, "anywhere",
                         "echo \"kernel: $(uname -sr)\"; dmesg | head -n 4")

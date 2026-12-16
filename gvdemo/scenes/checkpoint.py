@@ -1,4 +1,4 @@
-"""Scene 3: warm an app once, checkpoint it, then restore from it."""
+"""Scene `cr`: warm an app once, checkpoint it, then restore from it."""
 
 import re
 import shutil
@@ -20,11 +20,9 @@ from ..ui import (FRAME, GV, bar, box_title, console, fmt_ms, fmt_spread, out,
 
 TICK_S = 0.5  # the app counts one "request" per tick
 
-# A Python app with a real warm-up: it imports libraries, then builds an
-# in-memory index of {mb} MiB of records (CPU work, a few seconds). The
-# counter n and the index live only in its memory, so a restored copy that
-# continues the count, and can still look keys up, proves its memory came
-# back.
+# The app imports libraries and builds a {mb} MiB index, which takes some
+# seconds. The count and the index are only in memory. A restored copy that
+# continues the count proves that its memory came back.
 APP = r"""
 import time
 t0 = time.monotonic()
@@ -62,19 +60,15 @@ while True:
 
 
 COUNT = re.compile(r"requests served: (\d+)")
-BLINK_S = 0.3  # a new count flashes on a green block this long, then grey
-# How long each stage runs, so the audience can follow: the original serves
-# this long, then is checkpointed; the single restore serves this long, then
-# the batch of restores starts.
+BLINK_S = 0.3  # how long a new count flashes
+# How long each stage runs, so that the audience can follow.
 STAGE_S = 3
-# The original is checkpointed at the count it reaches in STAGE_S (it counts
-# 1 at once, then one every TICK_S), so every run shows the same history.
+# A fixed checkpoint count makes every run show the same history.
 CHECKPOINT_AT = 1 + round(STAGE_S / TICK_S)
 
 
 def fit_left(counts, width):
-    """The newest counts that fit in width (joined by spaces), and whether
-    older ones were left out."""
+    """Return the newest counts that fit in width, and whether some are cut."""
     shown, used = [], 0
     for c in reversed(counts):
         if used + len(c) + (1 if shown else 0) > width:
@@ -85,12 +79,11 @@ def fit_left(counts, width):
 
 
 def live_output(r, width, before=(), stopped=False, flash=True):
-    """Every count the sandbox has printed, oldest first, cut on the left to
-    fit width. A restored copy first shows the original's counts up to the
-    checkpoint (before), then ↻, then its own: the count runs on across the
-    restore, which is the proof its memory came back. When a new count
-    arrives it flashes on a green block for a moment. stopped ends the row with
-    ■: the original, frozen by the checkpoint."""
+    """Show the printed counts, cut on the left to fit width.
+
+    A restored copy shows the counts before the checkpoint, then ↻, then its
+    own counts. If stopped is true, the row ends with ■.
+    """
     try:
         counts = COUNT.findall(r["log"].read_text(errors="replace"))
     except OSError:
@@ -102,12 +95,11 @@ def live_output(r, width, before=(), stopped=False, flash=True):
     if counts[-1] != r.get("count"):
         r["count"], r["count_at"] = counts[-1], now
     lit = flash and now - r["count_at"] < BLINK_S
-    # Pieces joined by single spaces. The newest count is padded by a space
-    # on each side (in place of the joining spaces), so its flash, black on
-    # a green block, has a margin and the row does not shift when it ends.
+    # Spaces pad the newest count, so the row does not move when the flash
+    # stops.
     pieces = []
     if before:
-        # The last few counts before the checkpoint, so ↻ stays in view.
+        # Show only a few counts before the checkpoint, so ↻ stays in view.
         old, cut = fit_left(list(before), min(14, width // 3))
         if cut:
             pieces.append(("…", "grey42"))
@@ -130,8 +122,7 @@ def live_output(r, width, before=(), stopped=False, flash=True):
 
 
 class History:
-    """live_output() at the width the table actually gives the column, so
-    the history is never cut a second time (with the table's own "…")."""
+    """Use the real column width, so the table does not cut the row again."""
 
     def __init__(self, r, before, stopped=False, flash=True):
         self.r, self.before, self.stopped = r, before, stopped
@@ -153,13 +144,12 @@ def last_line(path):
         return ""
 
 
-# A number with a unit in a timeline message: 3.92 s, 115 ms, 128 MiB, 34×.
+# A number with a unit, for example 3.92 s, 128 MiB or 34×.
 NUMBER = r"\b\d[\d,.]*\s?(?:ms|s|MiB)\b|\b\d+×"
 
 
 def event_line(t, msg):
-    """One timeline line: the time stamp in green, the subject (before ':')
-    in bold, numbers with units in cyan, the rest in white."""
+    """Make one timeline line."""
     body = Text()
     subject, sep, rest = msg.partition(": ")
     if sep:
@@ -197,9 +187,9 @@ def run(rs, ref, args, results):
 
     rows = {}  # name -> {"how", "log", "ms", "t_ready"}
     events = []
-    where = ["from page cache"]  # set before the restore; read by compare()
+    where = ["from page cache"]  # set before the restore; compare() reads it
     frozen = []  # the original's counts up to the checkpoint
-    finished = False  # the final frame: no flash left on a number
+    finished = False  # the final frame has no flash
 
     def body():
         t = Table(box=box.SIMPLE_HEAVY, header_style="bold", expand=True)
@@ -214,8 +204,7 @@ def run(rs, ref, args, results):
                       History(r, frozen if name != "original" else (),
                               stopped=name == "original" and bool(frozen),
                               flash=not finished))
-        # Room for 5 events from the start, so the table below doesn't move
-        # down as events arrive (a run has 4, or 5 with --cr-cold).
+        # Keep space for 5 events, so the table does not move down.
         shown = [event_line(t, m) for t, m in events[-8:]]
         ev = Text("\n").join(shown + [Text("")] * (5 - len(shown)))
         parts = [Panel(ev, title=box_title("Timeline", "bold bright_white"),
@@ -226,8 +215,7 @@ def run(rs, ref, args, results):
         return Group(*parts)
 
     def compare():
-        """Bars of this run's own numbers: cold start vs one restore vs
-        many restores at once."""
+        """Compare cold start, one restore, and many restores."""
         cold = rows.get("original", {}).get("ms")
         warm = rows.get("restore-one", {}).get("ms")
         if not (cold and warm):
@@ -239,7 +227,6 @@ def run(rs, ref, args, results):
         g.add_column(width=32, justify="right")
         g.add_column(width=42)
         g.add_column()
-        # Green labels, white bars; times in cyan, as in startup latency.
         label, time_s, words = f"bold {GV}", "bold cyan", "bright_white"
         g.add_row(Text("Python app, fresh start", style=label),
                   bar(cold, cold, 40, "bright_white"),
@@ -275,15 +262,15 @@ def run(rs, ref, args, results):
         rows[name]["ms"] = (rows[name]["t_ready"] - t0) * 1000
         return rows[name]["ms"]
 
-    wait_to_start(render)  # everything is prepared: start on Enter
+    wait_to_start(render)
     with scene_live(render, refresh_per_second=10) as live:
         t_scene = time.monotonic()
 
         def ev(msg):
-            """Add a timeline event, stamped with seconds since the scene began."""
+            """Add a timeline event."""
             events.append((time.monotonic() - t_scene, msg))
 
-        # 1. Cold start: the app pays its full warm-up.
+        # 1. Cold start.
         log = logs / "original.log"
         rows["original"] = {"how": "cold start", "log": log}
         activity.note(f"app warms up: Python imports its libraries, then "
@@ -294,8 +281,7 @@ def run(rs, ref, args, results):
                 rs.call("run", "--bundle", str(b), "-detach", "original", out=f)
             if wait_for(log, "requests served"):
                 break
-            # Seen once and not reproduced: the app printed nothing at all.
-            # Keep its log, then retry rather than hang the demo.
+            # The app once printed nothing. Keep the log and try again.
             keep = rs.workdir.parent / f"failed-original-{attempt}.log"
             shutil.copy(log, keep)
             rs.destroy("original")
@@ -309,28 +295,23 @@ def run(rs, ref, args, results):
         ev(f"original: cold start of a Python app → serving in "
            f"{fmt_ms(cold)}, including its warm-up")
         live.update(render())
-        # Let it serve for STAGE_S, then checkpoint at the count that takes,
-        # so every run shows the same history before the restore.
         wait_for(log, f"requests served: {CHECKPOINT_AT}\n")
 
-        # 2. Checkpoint, then stop the original. runsc writes the image
-        # through the page cache and returns before it reaches the disk.
+        # 2. Checkpoint. runsc returns before the image gets to the disk.
         t0 = time.monotonic()
         rs.call("checkpoint", f"--image-path={img}", "original")
         ck = (time.monotonic() - t0) * 1000
         size = sum(p.stat().st_size for p in img.rglob("*") if p.is_file())
-        # The counts the original printed before it was frozen: restored
-        # copies show them ahead of their own.
         frozen[:] = COUNT.findall(log.read_text(errors="replace"))
         ev(f"checkpoint taken in {fmt_ms(ck)}, then the sandbox is stopped")
         rows["original"]["how"] = "cold start → checkpointed"
-        # The checkpoint stops the sandbox (no --leave-running); it is
-        # deleted with the others at the end of the scene.
+        # The checkpoint stops the sandbox because there is no
+        # --leave-running. It is deleted with the others at the end of the
+        # scene.
         live.update(render())
         time.sleep(3)
 
-        # 3. Restore one copy. By default the image is still in the page
-        # cache; --cr-cold flushes it so the restore reads from disk.
+        # 3. Restore one copy. --cr-cold makes the restore read from disk.
         if args.cr_cold:
             ev("flushing the image to disk and dropping the host page cache")
             activity.note("sync; echo 3 > /proc/sys/vm/drop_caches")
@@ -343,13 +324,11 @@ def run(rs, ref, args, results):
         ev(f"1 restore: serving in {fmt_ms(r)} {where[0]} ({cold / r:.0f}× "
            "faster than the cold start)")
         live.update(render())
-        time.sleep(STAGE_S)  # then the restores at once
+        time.sleep(STAGE_S)
 
-        # 4. Many restores at once from the same image (now in the page
-        # cache). Fixed-width IDs: runsc rejects an exact ID as "ambiguous"
-        # when another ID starts with it (restore-1 vs restore-10), so
-        # kill/delete of restore-1 would fail while restore-10 exists. For
-        # the same reason the single restore is "restore-one", not "restore".
+        # 4. Many restores at once. Use fixed-width IDs: runsc rejects an ID
+        # as "ambiguous" if another ID starts with it (restore-1, restore-10).
+        # This is also why the single restore is "restore-one".
         w = len(str(args.clones))
         names = [f"restore-{i + 1:0{w}d}" for i in range(args.clones)]
         t0 = time.monotonic()

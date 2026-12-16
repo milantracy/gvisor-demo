@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Turn assets/gvisor-logo.png into gvdemo/logo_pixels.py: the logo as pixel
-art, one character per pixel ('.' clear, 'n' navy, 'w' white, 'g' gold,
-'t' the navy lettering, kept apart so it can be recoloured), at a few
-scales. Run it again only if the logo changes. Standard library only
-(the PNG is decoded with zlib), so the demo needs no image library.
+"""Make gvdemo/logo_pixels.py from assets/gvisor-logo.png.
+
+Pixel codes: '.' clear, 'n' navy, 'w' white, 'g' gold, 't' lettering.
+Run it again only if the logo changes.
 """
 
 import collections
@@ -12,13 +11,12 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-SCALES = (3, 4, 5, 6, 8)  # source pixels per art pixel; the page uses the
-                          # largest art that fits the window
-HELMET_W = 230  # the helmet is the logo's left 230 source pixels
+SCALES = (3, 4, 5, 6, 8)  # Source pixels for each art pixel.
+HELMET_W = 230  # Width of the helmet in source pixels.
 
 
 def load_png(path):
-    """(width, height, rows of RGBA tuples) for an 8-bit RGBA PNG."""
+    """Return (width, height, RGBA rows) for an 8-bit RGBA PNG."""
     d = path.read_bytes()
     assert d[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
     i, idat = 8, b""
@@ -69,13 +67,10 @@ def kind(px):
 
 
 def pixelate(w, h, rows, s):
-    """One art pixel per block of source pixels. The art is drawn with
-    quadrant blocks, 2 x 2 pixels per character cell, and a cell is about
-    twice as tall as it is wide, so a block is s/2 wide and s tall.
+    """Make one art pixel from each block of s/2 x s source pixels.
 
-    Gold wins at 20% of a block, so the small stars survive. Navy wins at
-    25% in the helmet, whose lines are thin, and at 40% in the lettering,
-    so its counters (the hole in "o") stay open."""
+    Gold needs 20% of a block, so the small stars stay. Navy needs 25% in
+    the thin helmet lines and 40% in the lettering, so "o" stays open."""
     sx, sy = s / 2, s
     art = []
     for j in range(int(h / sy)):

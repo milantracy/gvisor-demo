@@ -1,11 +1,6 @@
-"""Scene: systemd boots as the init process of a gVisor sandbox, then starts
-Chromium, which plays a YouTube video in the terminal.
+"""Scene: boot systemd in a sandbox, then play YouTube in Chromium.
 
-As in https://gvisor.dev/blog/2026/09/17/systemd-in-gvisor/: the blog's
-Ubuntu image (images/systemd-ubuntu), runsc with --in-sandbox-cgroup=v2 and
---allow-suid, and the mounts Docker's --privileged and --tmpfs options give.
-The image adds Carbonyl, a Chromium build that renders in the terminal
-(images/systemd-chromium).
+The setup follows https://gvisor.dev/blog/2026/09/17/systemd-in-gvisor/.
 """
 
 import fcntl
@@ -38,39 +33,32 @@ from ..ui import (FRAME, GV, START, _VIEW, Large, box_title, console, fmt_ms,
                   with_activity)
 
 IMAGES = Path(__file__).resolve().parents[2] / "images"
-# Built in this order: the second is FROM the first.
+# The second image is FROM the first.
 BUILD = (("gvisor-demo/systemd-ubuntu", IMAGES / "systemd-ubuntu"),
          ("gvisor-demo/systemd-chromium", IMAGES / "systemd-chromium"))
 IMAGE = BUILD[-1][0]
-# The exported image, kept across runs (the work directory is wiped between
-# scenes). Sandboxes do not change its files: runsc's default overlay keeps
-# their changes in a backing file it creates in that directory, named after
-# the sandbox (.gvisor.filestore.<id>).
+# Kept across runs. runsc's overlay keeps sandbox changes in a file in this
+# directory (.gvisor.filestore.<id>).
 ROOTFS = Path("/var/tmp/gvisor-demo/systemd-chromium/rootfs")
-# Unique per run: two runs at once (two demos) would share the overlay's
-# backing file, and the second sandbox would fail to start.
+# Unique per run: two demos with one ID share the overlay file, and the
+# second sandbox does not start.
 CID = f"systemd-{os.getpid()}"
 HOSTNAME = "systemd-in-gvisor"
 COMMAND = "dmesg | head -3; systemctl status"
-TERM_LINES = 24  # of the command's output shown: up to its services
-# The sandbox uses the host's network (gVisor's sentry still handles every
-# socket call), so Chromium can reach YouTube; the other scenes have none.
+TERM_LINES = 24
+# Chromium needs the network. The sentry still handles every socket call.
 FLAGS = ("--in-sandbox-cgroup=v2", "--allow-suid", "--network=host")
 VIDEO = "https://www.youtube.com/watch?v=Aq5WXmQQooo"
-# How long Chromium has the terminal when nobody may be there to press q:
-# with --auto, and (shorter) with --kiosk. Else it runs until q.
+# Chromium run time with --auto and --kiosk.
 CHROMIUM_S = 30
 KIOSK_CHROMIUM_S = 15
-INTRO_S = 3  # the card before it, with --auto or --kiosk (else: Enter)
-BAR_ROWS = 2  # the status bar under it
-# Close Chromium early: q or Ctrl-C (not passed on to it).
+INTRO_S = 3  # --kiosk: seconds to show the intro card
+BAR_ROWS = 2
 CLOSE_KEYS = (b"q", b"\x03")
-# With --auto or --kiosk, the result stays on screen this long before the
-# Chromium card (else: until Enter).
-HOLD_S = 4
+HOLD_S = 4  # --kiosk: seconds to show the result before Chromium
 
-# Every capability: Docker's --privileged. In gVisor these are capabilities
-# of the sandbox's own kernel, not of the host.
+# All capabilities, as with Docker's --privileged. They apply to the gVisor
+# kernel, not to the host.
 CAPS = [f"CAP_{c}" for c in (
     "CHOWN DAC_OVERRIDE DAC_READ_SEARCH FOWNER FSETID KILL SETGID SETUID "
     "SETPCAP LINUX_IMMUTABLE NET_BIND_SERVICE NET_BROADCAST NET_ADMIN NET_RAW "
@@ -82,16 +70,13 @@ CAPS = [f"CAP_{c}" for c in (
 
 
 class Escapes:
-    """Where a stream of terminal output is: inside an escape sequence or a
-    UTF-8 character, or between them (idle), where other output can go in
-    without breaking it."""
+    """Find where output can go into a terminal stream without breaking it."""
 
     def __init__(self):
         self.state, self.utf8 = "text", 0
 
     def feed(self, data):
-        """Track data; return the end of its last idle point (0 if none),
-        where other output can go in."""
+        """Return the end of the last idle point in data, or 0."""
         cut = 0
         for i, c in enumerate(data):
             self.step(c)
@@ -130,9 +115,7 @@ class Escapes:
 
 
 def status_bar(rows, cols, left, kernel):
-    """The bottom BAR_ROWS rows while Chromium runs, drawn without moving its
-    cursor: DECSC/DECRC save and restore the position and colours. left is
-    the seconds until Chromium closes, or None for no limit."""
+    """Draw the status bar. DECSC/DECRC keep Chromium's cursor."""
     def row(text):
         return text[:cols].ljust(cols)
     top = row(f" ▶ INSIDE A gVisor SANDBOX     kernel: Linux {kernel}, "
@@ -145,7 +128,7 @@ def status_bar(rows, cols, left, kernel):
 
 
 def intro_card(kernel):
-    """Shown for INTRO_S before Chromium starts: what runs on what."""
+    """Show the layers under Chromium."""
     stack = Table.grid(padding=(0, 3))
     stack.add_column(no_wrap=True)
     stack.add_column(no_wrap=True)
@@ -169,7 +152,7 @@ def intro_card(kernel):
 
 
 def ensure_rootfs():
-    """Build the images and export the last one's root filesystem, once."""
+    """Build the images and export the root filesystem, once."""
     if (ROOTFS / "sbin" / "init").exists():
         return
     for image, context in BUILD:
@@ -184,8 +167,8 @@ def ensure_rootfs():
     with console.status("Exporting the systemd image (first run only)…"):
         ROOTFS.parent.mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(dir=ROOTFS.parent))
-        # It becomes the sandbox's "/": mkdtemp's 0700 would keep every
-        # service that runs as a user (dbus, ...) out of it.
+        # This becomes "/". With mkdtemp's 0700, user services such as dbus
+        # cannot use it.
         tmp.chmod(0o755)
         cid = subprocess.run(["docker", "create", IMAGE], check=True,
                              capture_output=True, text=True).stdout.strip()
@@ -202,14 +185,13 @@ def ensure_rootfs():
 
 
 def make_systemd_bundle(workdir):
-    """An OCI bundle that boots /sbin/init from the exported image.
+    """Make an OCI bundle that boots /sbin/init.
 
-    The mounts are the ones Docker's default spec has (with --tmpfs /run and
-    --tmpfs /home:exec, as in the blog). systemd mounts what is missing
-    itself, with options gVisor does not take (a cgroup2 tree with
-    nsdelegate, a tmpfs with usrquota), and stops if that fails. Chromium
-    needs a larger /dev/shm than Docker's 64 MiB, and the host's DNS setup.
-    There is no network namespace: the sandbox runs with --network=host.
+    The mounts are those of Docker's default spec, plus --tmpfs /run and
+    --tmpfs /home:exec as in the blog. Without them, systemd mounts them with
+    options that gVisor rejects, and stops. Chromium needs more /dev/shm
+    than 64 MiB, and the host's DNS files. There is no network namespace,
+    because the sandbox uses --network=host.
     """
     b = Path(workdir) / "bundles" / "systemd"
     b.mkdir(parents=True, exist_ok=True)
@@ -283,8 +265,6 @@ def run(rs, ref, args, results):
         boot.append("   ·   systemctl is-system-running polled until it "
                     "answers \"running\"", style="grey62")
 
-        # The command run inside the sandbox, and its output as is, like a
-        # terminal: gVisor's kernel answers dmesg, systemd answers status.
         term = Text(no_wrap=True, overflow="ellipsis")
         term.append(f"root@{HOSTNAME}:/# ", style=f"bold {GV}")
         term.append(COMMAND + "\n", style="bold bright_white")
@@ -330,10 +310,7 @@ def run(rs, ref, args, results):
             state["mem"] = mib
 
     def ask_chromium():
-        """Whether to play Chromium. The result stays up until Enter (s
-        skips Chromium, q quits); then the card that says what Chromium runs
-        on, and again Enter plays, s skips, q quits. With --auto or --kiosk
-        the card shows for INTRO_S, then it plays."""
+        """Return True if Chromium must play."""
         if START["wait"]:
             prompt = ("[grey50]Enter: next, Chromium in this sandbox · "
                       "[bold]s[/bold]: skip it · [bold]q[/bold]: quit[/] ")
@@ -360,13 +337,10 @@ def run(rs, ref, args, results):
         return answer != "s"
 
     def play_chromium():
-        """Hand the screen to Chromium until q or Ctrl-C, or for CHROMIUM_S
-        with --auto (KIOSK_CHROMIUM_S with --kiosk):
-        systemd-run starts it as a unit (chromium.service). It runs on a
-        pseudo-terminal of ours, BAR_ROWS shorter than the window; its output
-        and the keyboard are relayed, and a bar below says where it runs.
-        Returns the seconds it played and the sandbox's peak private
-        memory."""
+        """Give Chromium the screen on a pty, BAR_ROWS shorter than the window.
+
+        Return the seconds it played and the peak private memory.
+        """
         cols, rows = shutil.get_terminal_size()
         seconds = (KIOSK_CHROMIUM_S if args.kiosk else
                    CHROMIUM_S if args.auto else None)
@@ -382,16 +356,14 @@ def run(rs, ref, args, results):
             while not done.wait(1):
                 peak[0] = max(peak[0], private_mib())
         threading.Thread(target=watch, daemon=True).start()
-        # Chromium waits for a click before it plays video with sound;
-        # the switch lifts that, so the video plays without one.
+        # Without this switch, Chromium waits for a click to play sound.
         cmd = ("exec", CID, "systemd-run", "--pty", "--quiet", "--wait",
                "--unit=chromium", "carbonyl", "--no-sandbox",
                "--autoplay-policy=no-user-gesture-required", VIDEO)
         token = activity.begin(list(cmd))
         stdout = sys.stdout.fileno()
         hello = "Starting Chromium inside the gVisor sandbox…"
-        # Scroll only the rows above the bar, as Chromium's terminal does,
-        # so a line it ends on its last row never moves into the bar.
+        # Scroll only the rows above the bar, so text does not go into it.
         os.write(stdout, (f"\x1b[2J\x1b[1;{rows - BAR_ROWS}r"
                           f"\x1b[{rows // 2};"
                           f"{max(1, (cols - len(hello)) // 2)}H\x1b[1;97m"
@@ -418,7 +390,7 @@ def run(rs, ref, args, results):
                     except OSError:  # Chromium's side closed
                         break
                     cut = esc.feed(data)
-                    if due and cut:  # the bar goes in at a safe point
+                    if due and cut:
                         data = (data[:cut] +
                                 status_bar(rows, cols, left, kernel) +
                                 data[cut:])
@@ -429,20 +401,17 @@ def run(rs, ref, args, results):
                     drawn = time.monotonic()
                 if tty_in and sys.stdin in ready:
                     keys = os.read(sys.stdin.fileno(), 1024)
-                    if any(k in keys for k in CLOSE_KEYS):  # close it now
+                    if any(k in keys for k in CLOSE_KEYS):
                         break
                     os.write(master, keys)
         finally:
-            # Mouse reporting off at once: Chromium turned on any-motion
-            # tracking, and nothing reads the keyboard during the slow stop
-            # below, so every mouse move would queue a report there.
+            # Stop mouse reporting now. Otherwise mouse moves fill the input
+            # during the slow stop.
             os.write(stdout, b"\x1b[?1000l\x1b[?1002l\x1b[?1003l"
                      b"\x1b[?1006l")
             if saved:
-                # Then drop input still waiting (reports sent before the
-                # terminal saw that, late answers to Chromium's queries),
-                # which the next prompt would read as typed. Keys pressed
-                # during the stop are kept.
+                # Drop old mouse reports and late terminal answers, so the
+                # next prompt does not read them.
                 time.sleep(0.2)
                 termios.tcflush(sys.stdin, termios.TCIFLUSH)
             sd.call("exec", CID, "systemctl", "stop", "chromium",
@@ -459,8 +428,7 @@ def run(rs, ref, args, results):
                          f"{time.monotonic() - t0:.0f} s")
             if saved:
                 termios.tcsetattr(sys.stdin, termios.TCSADRAIN, saved)
-            # Leave Carbonyl's alternate screen and mouse reporting, and
-            # show the cursor again.
+            # Reset Carbonyl's screen modes.
             os.write(stdout, b"\x1b[r\x1b[?1049l\x1b[?1000l\x1b[?1002l"
                      b"\x1b[?1003l\x1b[?1006l\x1b[?25h\x1b[0m")
         return time.monotonic() - t0, peak[0]
@@ -485,7 +453,7 @@ def run(rs, ref, args, results):
                 time.sleep(0.05)
             state["boot_ms"] = (time.monotonic() - state["t0"]) * 1000
             state["phase"] = "running"
-            # Exactly as shown: with no terminal, systemctl uses no pager.
+            # With no terminal, systemctl uses no pager.
             out_text = sd.output("exec", CID, "sh", "-c", COMMAND)
             state["terminal"] = out_text.rstrip("\n").splitlines()
             parse_status(out_text)

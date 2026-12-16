@@ -22,13 +22,11 @@ _PCP_COUNT = re.compile(rb"^\s+count:\s+(\d+)", re.M)
 
 
 def available_kib():
-    """MemAvailable plus the pages parked in per-CPU free lists.
+    """Return MemAvailable plus the per-CPU free pages.
 
-    MemAvailable leaves out per-CPU free pages. After a burst of process
-    starts and exits those lists grow (to ~750 MiB on a 32-CPU host), and the
-    kernel then shrinks them over tens of seconds, so MemAvailable alone
-    drifts by hundreds of MiB with no change in real usage. The sum stays
-    flat.
+    MemAvailable does not count per-CPU free pages. After many process
+    exits, these pages can grow to 750 MiB and then shrink slowly. The sum
+    stays stable.
     """
     with open("/proc/zoneinfo", "rb") as f:
         pcp = sum(int(c) for c in _PCP_COUNT.findall(f.read()))
@@ -36,17 +34,14 @@ def available_kib():
 
 
 CGROUP_ROOT = Path("/sys/fs/cgroup")
-# Set by limit_node(): the cgroup (name under CGROUP_ROOT) that holds every
-# sandbox, and its CPU and memory caps. None means no limit.
+# limit_node() sets this. None means no limit.
 LIMIT = {"cgroup": None, "cpus": None, "mem_bytes": None}
 
 
 def limit_node(name, cpus=None, mem_bytes=None):
-    """Create a cgroup v2 group capped like a smaller node.
+    """Make a cgroup v2 group that has the limits of a smaller node.
 
-    cpus pins it to the first cpus CPUs (cpuset, so runsc and Go inside see
-    that many); mem_bytes sets memory.max. Sandboxes are placed under it
-    by giving each a cgroupsPath of /<name>/<container id>.
+    We use cpuset, not a CPU quota, so that runsc and Go see the CPU count.
     """
     cg = CGROUP_ROOT / name
     remove_cgroup(name)
@@ -62,14 +57,10 @@ def limit_node(name, cpus=None, mem_bytes=None):
 
 
 def remove_cgroup(name, timeout_s=10.0):
-    """Kill every process in a cgroup tree, then remove the tree, deepest
-    directories first.
+    """Kill all processes in a cgroup tree, then remove the tree.
 
-    The kill (cgroup.kill) also stops sandboxes that runsc no longer knows
-    about, such as one still starting when the demo quit; their processes
-    would keep the tree, and the next run could not create it. Killed
-    processes take a moment to exit, and a cgroup that still has processes
-    cannot be removed, so keep trying for up to timeout_s.
+    cgroup.kill also stops sandboxes that runsc does not know about. Killed
+    processes exit slowly, so we try again until timeout_s.
     """
     cg = CGROUP_ROOT / name
     try:
@@ -90,13 +81,12 @@ def remove_cgroup(name, timeout_s=10.0):
 
 
 def cpu_capacity():
-    """CPUs available to the sandboxes: the limit, or the whole host."""
+    """Return the CPU count for the sandboxes."""
     return LIMIT["cpus"] or os.cpu_count()
 
 
 def memory_use():
-    """(bytes used, bytes allowed): the limited group's memory.current and
-    memory.max, or the whole host's used and total RAM."""
+    """Return (bytes used, bytes allowed) for the limited group or the host."""
     if LIMIT["cgroup"] and LIMIT["mem_bytes"]:
         cur = (CGROUP_ROOT / LIMIT["cgroup"] / "memory.current").read_text()
         return int(cur), LIMIT["mem_bytes"]
@@ -105,7 +95,7 @@ def memory_use():
 
 
 def cpu_busy_s():
-    """CPU seconds used so far: by the limited group, or by the whole host."""
+    """Return the CPU seconds of the limited group or the host."""
     if LIMIT["cgroup"]:
         for line in (CGROUP_ROOT / LIMIT["cgroup"] / "cpu.stat").open():
             if line.startswith("usage_usec"):
@@ -121,19 +111,17 @@ def kernel_kib(mi):
 
 
 def wait_settled(tol_mib=6, window_s=2.0, timeout_s=20.0):
-    """Wait until available memory stops moving, so it can serve as a baseline.
+    """Wait until available memory is stable. Return (seconds, settled).
 
-    Processes that have just exited (for example the previous scene's
-    sandboxes) can take a moment to release their memory. On an idle host
-    available_kib() moves about 2 MiB in 2 s (4 MiB at p90).
-    Returns (seconds waited, settled).
+    Processes that just exited, such as the last scene's sandboxes, can take
+    some time to free their memory. On an idle host, available_kib()
+    changes by about 2 MiB in 2 s (4 MiB at p90).
     """
     t0 = time.monotonic()
     hist = []
     while True:
         now = time.monotonic()
         hist.append((now, available_kib()))
-        # Keep just enough history to cover the whole window.
         while len(hist) > 1 and now - hist[1][0] >= window_s:
             hist.pop(0)
         vals = [h[1] for h in hist]
@@ -146,7 +134,7 @@ def wait_settled(tol_mib=6, window_s=2.0, timeout_s=20.0):
 
 
 def read_proc(path):
-    """Read a small /proc file. Much faster than open() for thousands of files."""
+    """Read a small /proc file. This is faster than open()."""
     fd = os.open(path, os.O_RDONLY)
     try:
         return os.read(fd, 4096)
@@ -154,16 +142,15 @@ def read_proc(path):
         os.close(fd)
 
 
-YOUNG_S = 2.0  # how long a newly seen process is re-checked
+YOUNG_S = 2.0  # seconds to read a new process again on each scan
 
 
 def sandbox_procs(root, cache):
-    """Map each sandbox's container ID to its host processes.
+    """Map each container ID to its host processes.
 
-    The sentry and gofer name the root dir on their command line and end it
-    with the container ID. Their descendants (systrap stubs) belong to the
-    same sandbox. cache maps pid -> (ppid, cid or None, first seen) across
-    calls, so only new processes are read (and re-read while young).
+    The sentry and gofer command lines contain the root dir and end with
+    the container ID. Their child processes are part of the same sandbox.
+    cache maps pid to (ppid, cid or None, first seen).
     """
     marker = f"--root={root}".encode()
     now = time.monotonic()
@@ -171,8 +158,7 @@ def sandbox_procs(root, cache):
     for pid in list(cache):
         if pid not in live:
             del cache[pid]
-    # Re-read young entries: a process caught mid-exec can show an old or
-    # empty command line, and a fresh daemon gets reparented.
+    # A new process can show an old command line or get a new parent.
     stale = {pid for pid, e in cache.items() if now - e[2] < YOUNG_S}
     for pid in (live - cache.keys()) | stale:
         try:
@@ -203,11 +189,9 @@ def _kib_field(rollup, name):
 
 
 def proc_sample(pid):
-    """Memory, threads and CPU of one process, or None if it is gone.
+    """Return (PSS KiB, Private_Dirty KiB, threads, CPU ns), or None.
 
-    Returns (PSS KiB, Private_Dirty KiB, threads, CPU ns). CPU time comes
-    from per-thread schedstat, which is exact; utime/stime in /proc/pid/stat
-    round to 10 ms ticks and read as zero when idle.
+    We use schedstat because utime and stime have 10 ms steps.
     """
     try:
         d = read_proc(f"/proc/{pid}/smaps_rollup")
@@ -226,17 +210,15 @@ def proc_sample(pid):
 
 
 class Sampler(threading.Thread):
-    """Samples every sandbox under root on a fixed interval, in the background.
+    """Sample all sandboxes under root at an interval in a background thread.
 
-    Keeps a time series of host-wide totals and the latest per-sandbox
-    values. If a scan takes longer than the interval, the next one starts
-    straight away; `interval_s` holds the real spacing.
+    interval_s holds the real interval, which is longer if a scan is slow.
     """
 
     def __init__(self, root, interval, history=600, include=None):
         super().__init__(daemon=True)
         self.root, self.interval, self.history = root, interval, history
-        self.include = include or (lambda cid: True)  # which sandboxes count
+        self.include = include or (lambda cid: True)
         self.base = meminfo_kib()
         self.base_avail = available_kib()
         self.t0 = time.monotonic()
@@ -277,8 +259,7 @@ class Sampler(threading.Thread):
                     threads += s[2]
                     cpu += s[3]
                     n += 1
-            # cpu_ms: CPU used since the sandbox started, by threads still
-            # alive (it includes boot work the per-sample rate never sees).
+            # cpu_ms includes the boot work that the rate does not show.
             boxes[cid] = {"pss_kib": pss, "dirty_kib": dirty,
                           "threads": threads, "procs": n, "cpu_ms": cpu / 1e6}
             cpu_now[cid] = cpu
@@ -287,7 +268,6 @@ class Sampler(threading.Thread):
         total_cores = 0.0
         for cid, b in boxes.items():
             prev = self._prev_cpu.get(cid)
-            # A new sandbox has no previous sample: count it from next tick.
             b["cpu_cores"] = (cpu_now[cid] - prev) / 1e9 / dt \
                 if dt and prev is not None else None
             total_cores += b["cpu_cores"] or 0
@@ -302,9 +282,7 @@ class Sampler(threading.Thread):
             "dirty_mib": sum(b["dirty_kib"] for b in boxes.values()) / 1024,
             "kernel_mib": (kernel_kib(mi) - kernel_kib(self.base)) / 1024,
             "cpu_cores": total_cores if dt else None,
-            # Cores busy: the whole host, or the limited group; includes the
-            # runsc commands that start sandboxes (no per-sandbox counter
-            # sees those).
+            # This includes the runsc commands that start sandboxes.
             "host_cores": host_cores,
             "procs": sum(b["procs"] for b in boxes.values()),
             "threads": sum(b["threads"] for b in boxes.values()),
@@ -328,7 +306,7 @@ class Sampler(threading.Thread):
 
 
 def drop_caches():
-    """Write dirty pages to disk, then drop the host page cache."""
+    """Sync, then drop the host page cache."""
     os.sync()
     Path("/proc/sys/vm/drop_caches").write_text("3\n")
 

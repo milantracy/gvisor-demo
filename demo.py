@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """gVisor live demo: startup latency, checkpoint/restore, and density.
 
-Every gVisor number on screen is measured live on this host with runsc.
-Kata Containers numbers are published reference figures, loaded from
-kata_reference.json, and are always shown with their source.
+The demo measures all gVisor numbers live on this host with runsc.
+Kata Containers numbers are published figures from kata_reference.json.
 
 Usage: sudo ./demo.py [all|intro|anywhere|systemd|startup|churn|cr|density|summary] [options]
 """
@@ -152,7 +151,7 @@ from gvdemo.ui import (ACTIVITY, FRAME, HEADER, START, TITLE,  # noqa: E402
 
 
 def parse_size(text):
-    """'16G', '512M' or a byte count, to bytes; None stays None."""
+    """Convert '16G', '512M' or a byte count to bytes."""
     if not text:
         return None
     units = {"K": 2**10, "M": 2**20, "G": 2**30, "T": 2**40}
@@ -165,8 +164,7 @@ def parse_size(text):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    # No default list: Python 3.12 checks a list default against choices as
-    # one value and rejects it. No scenes given means all of them.
+    # Python 3.12 rejects a list default with choices. No scenes means all.
     ap.add_argument("scenes", nargs="*", choices=["all", *SCENES])
     ap.add_argument("--runsc", default=shutil.which("runsc") or "runsc")
     ap.add_argument("--platform", default=None, help="runsc --platform")
@@ -193,9 +191,9 @@ def main():
                          "the memory limit (or of host RAM with --no-limit), "
                          "and say so on screen; without it the ramp fills "
                          "the memory, stopping just short of the limit")
-    # Measured at 1,500 sandboxes: batches of 100 with 1 probe ramp in 34 s,
-    # batches of 20 with 3 probes in 46 s; 32 workers instead of 20 changed
-    # little, as starts queue on a host-wide kernel lock (pivot_root).
+    # At 1,500 sandboxes, batches of 100 with 1 probe took 34 s.
+    # Batches of 20 with 3 probes took 46 s.
+    # More workers help little: pivot_root uses a host-wide kernel lock.
     ap.add_argument("--step", type=int, default=100,
                     help="density: sandboxes per batch")
     ap.add_argument("--parallel", type=int, default=32,
@@ -240,13 +238,12 @@ def main():
 
     if os.geteuid() != 0:
         sys.exit("runsc needs root: run with sudo")
-    # A closed terminal (SIGHUP) or a kill (SIGTERM) must still clean up
-    # sandboxes and the cgroup, like Ctrl-C does; this matters for --kiosk.
+    # Clean up on SIGHUP and SIGTERM as on Ctrl-C. --kiosk needs this.
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
-    watch_resize()  # redraw cleanly when the terminal is resized or zoomed
+    watch_resize()
     if args.kiosk:
         args.auto = args.kiosk_delay
     START["wait"] = not args.auto
@@ -258,8 +255,7 @@ def main():
         scenes = list(SCENES)
     ref = json.loads(Path(args.reference).read_text()) \
         if Path(args.reference).exists() else {}
-    # Every run starts by deleting all sandboxes under its work dir, so two
-    # runs on one work dir would destroy each other's sandboxes. Refuse.
+    # Each run deletes all sandboxes in its work dir, so allow only one run.
     lock_path = Path(args.workdir).parent / f".{Path(args.workdir).name}.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock = open(lock_path, "a+")
@@ -276,7 +272,7 @@ def main():
     lock.flush()
     cg_name = None
     if not args.no_limit:
-        # A limit larger than the host means the host: say so, don't fail.
+        # Reduce a limit that is larger than the host.
         cpus = min(args.cpus, os.cpu_count()) if args.cpus else None
         total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
         mem = parse_size(args.memory)
@@ -284,7 +280,7 @@ def main():
         if cpus != args.cpus or (mem and mem < parse_size(args.memory)):
             console.print(f"[yellow]This host has {os.cpu_count()} CPUs and "
                           f"{total / 2**30:.0f} GiB; limiting to what it has.")
-        # One group per work dir; the run lock makes it ours alone.
+        # Use one cgroup for each work dir.
         cg_name = "gvisor-demo-" + hashlib.sha1(
             str(Path(args.workdir).resolve()).encode()).hexdigest()[:8]
         limit_node(cg_name, cpus, mem)
@@ -301,7 +297,7 @@ def main():
             FRAME.clear()
             HEADER.clear()
             activity.clear()
-            nav = None  # set when a scene is left at its start prompt
+            nav = None
             try:
                 SCENES[s](rs, ref, args, results)
             except SceneNav as e:
@@ -309,7 +305,7 @@ def main():
             except Exception as e:
                 if not args.kiosk:
                     raise
-                # Unattended: show the failure, clean up, and keep going.
+                # In kiosk mode, show the failure and continue.
                 console.print(f"\n[bold red]Scene {s} failed:[/] {e}")
                 with console.status("Cleaning up after the failure…"):
                     rs.cleanup()
@@ -330,22 +326,19 @@ def main():
                                   note=f"Kiosk · loop {loop} · " if args.kiosk
                                   else "", first=i == 0)
             else:
-                # The first scene has no previous one: show it again.
+                # The first scene has no previous scene.
                 choice = "again" if nav == "back" and i == 0 else nav
             if choice == "quit":
                 break
             if choice in ("again", "back"):
                 if choice == "back":
                     i -= 1
-                # Clean state: no sandboxes, images, logs or bundles left
-                # from the previous attempt.
                 with console.status("Cleaning up for a fresh run…"):
                     rs.cleanup()
                     rs.root.mkdir(parents=True, exist_ok=True)
                 continue
             i += 1
             if args.kiosk and i == len(scenes):
-                # Start the next loop from a clean state.
                 with console.status("Cleaning up for the next loop…"):
                     rs.cleanup()
                     rs.root.mkdir(parents=True, exist_ok=True)

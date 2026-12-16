@@ -1,9 +1,4 @@
-"""The "behind the scenes" log: every runsc command and background step.
-
-Runsc reports each command here as it starts and ends; scenes and the
-sampler add notes and status lines. The panel is drawn next to (or below)
-each scene's live view.
-"""
+"""The "behind the scenes" log of runsc commands and background steps."""
 
 import collections
 import math
@@ -14,7 +9,7 @@ from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
-# Shown once, the first time each subcommand runs.
+# Shown the first time each subcommand runs.
 EXPLAIN = {
     "run": "create a sandbox (sentry + gofer host processes) and start the app",
     "checkpoint": "freeze the sandbox and save its memory and kernel state "
@@ -27,10 +22,8 @@ EXPLAIN = {
 
 
 def _shorten(args):
-    """A one-line label: subcommand, container ID, then the other arguments.
-
-    The ID comes early so it survives when a narrow panel cuts the line.
-    Paths are cut down to their last component.
+    """Make a one-line label. The container ID comes early, so a narrow
+    panel does not cut it off.
     """
     rest = []
     skip = False
@@ -46,7 +39,6 @@ def _shorten(args):
         else:
             rest.append(a)
     sub = rest.pop(0)
-    # runsc takes the container ID as the first positional after the flags.
     pos = [a for a in rest if not a.startswith("-") and " " not in a]
     if pos and sub not in ("list",):
         rest.remove(pos[0])
@@ -68,7 +60,7 @@ class Activity:
         self.header = text
 
     def begin(self, args):
-        """Record a runsc command starting. args exclude the global flags."""
+        """Record the start of a runsc command, without global flags."""
         sub = next((a for a in args if not a.startswith("-")), args[0])
         label = _shorten(args)
         with self.lock:
@@ -82,7 +74,7 @@ class Activity:
             return self._next
 
     def end(self, token, rc, fail_note=None):
-        """Record a command ending. fail_note marks a failure as expected."""
+        """Record the end of a command. fail_note marks an expected failure."""
         with self.lock:
             label, _, t0 = self.inflight.pop(token)
             ms = f"  {(time.monotonic() - t0) * 1000:.0f} ms"
@@ -116,7 +108,7 @@ class Activity:
         self.lines.append((time.time(), text, wrap))
 
     def panel(self, height, width):
-        """The panel, cut to fit height rows."""
+        """Return the panel, cut to height rows."""
         with self.lock:
             now = time.monotonic()
             head = []
@@ -137,9 +129,8 @@ class Activity:
                 t.no_wrap = True
                 t.overflow = "ellipsis"
             head_rows = len(head)
-            if self.header:  # the header wraps, so the full command shows
+            if self.header:  # The header wraps.
                 head_rows += math.ceil(head[0].cell_len / inner) - 1
-            # Newest lines last; wrapped lines may take several rows.
             room = max(1, height - 2 - head_rows - 1)
             body = []
             for t, text, wrap in reversed(self.lines):

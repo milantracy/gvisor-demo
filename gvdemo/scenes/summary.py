@@ -1,4 +1,4 @@
-"""Scorecard: gVisor results from this run next to the Kata references."""
+"""Scorecard: this run's gVisor results against the Kata references."""
 
 import json
 import statistics
@@ -54,7 +54,7 @@ def run(rs, ref, args, results):
     c = results.get("cr")
     if c:
         short = ref.get("checkpoint", {}).get("short", "—")
-        t.add_row(f"Cold start of the scene 3 app ({c['working_set_mib']} MiB)",
+        t.add_row(f"Cold start of the cr app ({c['working_set_mib']} MiB)",
                   f"{fmt_ms(c['cold_ms'])} (n=1)", "—")
         t.add_row("Checkpoint a running app",
                   f"{fmt_ms(c['checkpoint_ms'])} (n=1, to page cache)", short)

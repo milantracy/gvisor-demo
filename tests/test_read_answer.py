@@ -1,4 +1,4 @@
-"""read_answer: escape sequences ahead of the typed key are dropped."""
+"""read_answer removes escape sequences before the typed key."""
 
 import sys
 import unittest

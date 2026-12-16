@@ -1,4 +1,4 @@
-"""Shared rendering helpers. Scenes print through out() so --svg can replay them."""
+"""Rendering helpers. Scenes print through out(), so --svg can replay them."""
 
 import contextlib
 import os
@@ -28,33 +28,28 @@ GV = "green3"     # gVisor colour
 KATA = "orange3"  # Kata colour
 
 console = Console()
-FRAME = []  # what is on screen at the end of the current scene
-# A scene's heading (title and cgroup line), drawn at the top of its live
-# view so the whole scene can be redrawn when the terminal is resized.
+FRAME = []  # The screen at the end of the current scene.
+# The scene heading. The live view draws it, so a resize can redraw it.
 HEADER = []
 _VIEW = {"live": False, "resized": False, "prompt": None}
-# wait: each scene waits for Enter before it starts (off with --auto and
-# --kiosk, which run unattended).
+# wait: each scene waits for Enter before it starts. --kiosk sets it off.
 START = {"wait": True}
-# Set by a scene (the intro) whose page animates while ask_next() waits:
-# render() draws it, moving() says whether it is changing right now (so it
-# is redrawn fast only then). ask_next() uses them once and clears them.
+# A scene sets render() and moving() to animate while ask_next() waits.
+# ask_next() uses them one time and then removes them.
 ANIMATE = {}
 
 
 def _fit():
-    """Draw at most one line less than the window: the last line is kept
-    for the prompt, so showing it never scrolls the scene up."""
+    """Keep the last line for the prompt, so the scene does not scroll up."""
     console.height = max(10, shutil.get_terminal_size().lines - 1)
 
 
 def _on_resize(signum, frame):
-    """Terminal resized: text on screen re-wraps, so redraw from scratch."""
+    """Redraw all of the screen, because a resize wraps the text again."""
     if _VIEW["live"]:
-        _VIEW["resized"] = True  # the live view clears on its next redraw
+        _VIEW["resized"] = True  # the live view clears on its next draw
         return
-    # Waiting at the prompt: reprint the scene's last frame, cut to fit
-    # above the prompt line, and the prompt.
+    # At the prompt: draw the last frame again, cut to fit above the prompt.
     _fit()
     console.clear()
     console.print(LiveRender(Group(*FRAME), vertical_overflow="ellipsis"))
@@ -68,19 +63,13 @@ def watch_resize():
 
 @contextlib.contextmanager
 def scene_live(render, refresh_per_second=8):
-    """A scene's live view: its heading and body as one redrawable frame.
-
-    What the scene printed so far (its title) moves into HEADER and is drawn
-    inside the view; taller-than-the-terminal frames are cut at the bottom.
-    """
+    """Show the heading and body of a scene as one live view."""
     HEADER[:] = FRAME
     FRAME.clear()
     console.clear()
     _VIEW["live"] = True
-    # When Live stops, it draws the frame once more with nothing cut off,
-    # which scrolls a scene taller than the window up (even when transient).
-    # So its last draw is empty, it erases itself, and the final frame is
-    # drawn below, cut to fit above the prompt line.
+    # When Live stops, it draws the full frame again, and a tall frame scrolls.
+    # So the last Live draw is empty, and we draw the cut frame after it.
     stopping = []
     view = lambda: Text("") if stopping else render()  # noqa: E731
     try:
@@ -102,26 +91,25 @@ def out(*renderables):
 
 
 def _layout():
-    """(mode, side panel width) for the current terminal."""
+    """Return (mode, side panel width)."""
     mode = ACTIVITY["mode"]
     if mode == "auto":
         mode = "side" if console.width >= 170 else "bottom"
-    # The scene keeps 130 columns; the panel takes the rest, 56 to 90.
+    # The scene keeps 130 columns. The panel gets the rest, 56 to 90.
     side_w = ACTIVITY["width"] or max(56, min(90, console.width - 131))
     return mode, side_w
 
 
 def main_width():
-    """Columns available to a scene's live view, beside any side panel."""
+    """Return the columns for the live view of a scene."""
     mode, side_w = _layout()
     return console.width - side_w - 1 if mode == "side" else console.width
 
 
 def with_activity(main, below=True):
-    """The scene's heading, then main with the behind-the-scenes panel
-    beside it (or below it if the terminal is narrow). below=False leaves
-    the panel out rather than put it below, for a scene that needs the rows;
-    beside the scene it takes no rows, so it stays."""
+    """Add the heading and the activity panel to main.
+
+    below=False removes the panel if it must go below main."""
     _fit()
     if _VIEW["resized"]:
         _VIEW["resized"] = False
@@ -131,7 +119,6 @@ def with_activity(main, below=True):
     if mode == "off" or (mode == "bottom" and not below):
         return Group(*HEADER, main)
     if mode == "side":
-        # Leave room for the heading above the panel.
         panel = activity.panel(height=max(12, console.height - 6), width=side_w)
         grid = Table.grid(padding=(0, 1))
         grid.add_column(width=width - side_w - 1)
@@ -142,15 +129,14 @@ def with_activity(main, below=True):
 
 
 def bar(value, vmax, width, color):
-    """A horizontal bar in whole cells. Partial blocks (▌) gave the bars a
-    ragged end; a value above zero still shows at least one cell."""
+    """Make a bar of full cells. Partial blocks give a ragged end."""
     frac = 0.0 if vmax <= 0 else max(0.0, min(1.0, value / vmax))
     cells = round(frac * width) or (1 if frac > 0 else 0)
     return Text(("█" * cells).ljust(width), style=color)
 
 
 def time_axis(width, t_max, marks, idle_t=None):
-    """Axis rows under time charts: ┬ at each mark, ┊ at idle, seconds below."""
+    """Make the time axis: ┬ at marks, ┊ at idle, and seconds below."""
     line = ["─"] * width
     col = lambda t: min(width - 1, int(t / t_max * (width - 1))) if t_max else 0
     for t in marks:
@@ -163,26 +149,20 @@ def time_axis(width, t_max, marks, idle_t=None):
     return axis, labels
 
 
-# Braille cells hold 2 x 4 dots; these are the bits for (column, row-from-top).
+# Braille dot bits for (column, row from top).
 _DOT = ((0x01, 0x02, 0x04, 0x40), (0x08, 0x10, 0x20, 0x80))
 
 
 def line_chart(points, t_max, width, height, color, fmt, marks=(),
                idle_t=None, ylab_w=9):
-    """A thin line chart in braille dots, from zero, as a list of Text rows.
-
-    points are (t, value). Each cell is 2 x 4 dots, so the line has 2*width
-    time steps and 4*height levels. Nothing is drawn before the first point.
-    Rows: the plot with a y axis (max at the top, 0 at the bottom), then the
-    time axis with marks, then its labels.
-    """
+    """Make a braille line chart of (t, value) points, as Text rows."""
     xs, ys = 2 * width, 4 * height
     cols = [None] * xs
     for t, v in points:
         c = min(xs - 1, int(t / t_max * (xs - 1))) if t_max > 0 else 0
         cols[c] = v if cols[c] is None else max(cols[c], v)
     seen = None
-    for i, v in enumerate(cols):  # carry the last value forward
+    for i, v in enumerate(cols):
         seen = v if v is not None else seen
         cols[i] = seen
     vmax = max([v for v in cols if v is not None] + [0]) or 1
@@ -191,19 +171,16 @@ def line_chart(points, t_max, width, height, color, fmt, marks=(),
     for x, v in enumerate(cols):
         if v is None:
             continue
-        # The chart starts at zero; a value below it (host RAM can dip under
-        # the baseline when other memory is freed) is drawn on the zero line.
+        # Host RAM can go below the baseline. Draw it on the zero line.
         y = max(0, min(ys - 1, round(v / vmax * (ys - 1))))
-        # Join to the previous point with a vertical run, so the line is
-        # continuous through jumps.
+        # Connect to the previous point.
         lo, hi = (y, y) if prev is None else (min(prev, y), max(prev, y))
         for yy in range(lo, hi + 1):
             cells[height - 1 - yy // 4][x // 2] |= _DOT[x % 2][3 - yy % 4]
         prev = y
     rows = []
     for r in range(height):
-        # Zero is drawn at the bottom edge of the last row, so "0" goes on
-        # the axis line below it, not beside that row.
+        # Zero is at the bottom edge of the last row, so "0" is on the axis.
         label = fmt(vmax) if r == 0 else ""
         t = Text(label.rjust(ylab_w), style="bright_white")
         t.append("┤" if r == 0 else "│", style="grey42")
@@ -220,15 +197,9 @@ def line_chart(points, t_max, width, height, color, fmt, marks=(),
 def histogram(values, width, height, color, marks=(), bins=20,
               fill="dark_green", ends_style=MUTED, mark_style="white",
               mark_time_style="white"):
-    """A histogram drawn as a smooth outline, as Text rows.
+    """Make a histogram outline in braille, as Text rows.
 
-    The values are counted in bins equal intervals over their range; a thin
-    braille line joins each interval's count (at its middle), from zero at
-    the left edge to zero at the right, with a light fill of one dot per
-    cell underneath.
-    marks are (label, value) pairs, drawn as ┴ on the axis and labelled
-    under it. Rows: the plot with a count axis, the value axis, then the
-    range and the mark labels.
+    marks are (label, value) pairs, shown as ┴ on the axis.
     """
     lo, hi = min(values), max(values)
     span = (hi - lo) or 1
@@ -237,8 +208,6 @@ def histogram(values, width, height, color, marks=(), bins=20,
         counts[min(bins - 1, int((v - lo) / span * bins))] += 1
     cmax = max(counts)
     xs, ys = 2 * width, 4 * height
-    # The outline's corner points, in dot columns: zero, each interval's
-    # middle, zero.
     pts = [(0.0, 0)] + [((i + 0.5) / bins * (xs - 1), c)
                         for i, c in enumerate(counts)] + [(xs - 1.0, 0)]
     line = [[0] * width for _ in range(height)]
@@ -258,12 +227,11 @@ def histogram(values, width, height, color, marks=(), bins=20,
         for yy in range(lo_y, hi_y + 1):
             dot(line, x, yy)
         for yy in range(0, lo_y):
-            if x % 2 == 0 and yy % 4 == 1:  # a light fill: one dot per cell
+            if x % 2 == 0 and yy % 4 == 1:
                 dot(shade, x, yy)
         prev = y
     rows = []
     for r in range(height):
-        # Zero is at the bottom edge of the last row: "0" goes on the axis.
         t = Text(f"{cmax if r == 0 else '':>4} ", style="bright_white")
         t.append("┤" if r == 0 else "│", style="grey42")
         for cl, cs in zip(line[r], shade[r]):
@@ -273,11 +241,11 @@ def histogram(values, width, height, color, marks=(), bins=20,
         rows.append(t)
     axis = ["─"] * width
     used = [False] * width
-    placed = []  # (start column, mark name, value text)
+    placed = []  # (column, name, value)
     col = lambda v: min(width - 1, int((v - lo) / span * width))
     for name, v in marks:
         axis[col(v)] = "┴"
-    for name, v in marks:  # labels left to right, skipping overlaps
+    for name, v in marks:  # Skip labels that overlap.
         text, c = f"{name} {fmt_ms(v)}", col(v)
         c = max(0, min(c - len(text) // 2, width - len(text)))
         if not any(used[max(0, c - 1):c + len(text) + 1]):
@@ -293,7 +261,6 @@ def histogram(values, width, height, color, marks=(), bins=20,
         at = c + len(name) + 1 + len(value)
     rows.append(Text("   0 ", style="bright_white") +
                 Text("└" + "".join(axis), style="grey42"))
-    # The fastest and slowest values, labelled, at the two ends of the axis.
     lo_t, hi_t = fmt_ms(lo), fmt_ms(hi)
     ends = Text("      ")
     ends.append("min ", style=mark_style)
@@ -307,13 +274,13 @@ def histogram(values, width, height, color, marks=(), bins=20,
 
 
 def meter(fraction, width, color, track="grey23"):
-    """A progress track: filled part in color, the rest a dim track."""
+    """Make a progress track."""
     filled = round(max(0.0, min(1.0, fraction)) * width)
     return Text.assemble(("━" * filled, color), ("━" * (width - filled), track))
 
 
 def tile(label, value, sub=""):
-    """A stat tile: label, value in ink (not series colour), context line."""
+    """Make a stat tile."""
     parts = [Text(label, style=MUTED), Text(value, style="bold white")]
     if sub:
         parts.append(Text(sub, style=MUTED))
@@ -324,7 +291,7 @@ def tile(label, value, sub=""):
 
 
 def millicores(cores):
-    """CPU as a number of millicores (1/1000 core), digits for tiny values."""
+    """Format CPU as millicores."""
     m = cores * 1000
     if m == 0:
         return "0"
@@ -332,7 +299,7 @@ def millicores(cores):
 
 
 def fmt_cpu(cores):
-    """Absolute CPU: cores when 1 or more, else millicores."""
+    """Format CPU as cores, or as millicores below 1 core."""
     if cores >= 1:
         return f"{cores:.1f} cores"
     return f"{millicores(cores)} millicores"
@@ -343,7 +310,7 @@ def fmt_ms(ms):
 
 
 def fmt_spread(xs):
-    """Sample size and range, e.g. "n=10, 72–80 ms"."""
+    """Format sample size and range, for example "n=10, 72–80 ms"."""
     lo, hi = min(xs), max(xs)
     rng = f"{lo:.0f}–{hi:.0f} ms" if hi < 1000 else f"{fmt_ms(lo)}–{fmt_ms(hi)}"
     return f"n={len(xs)}, {rng}"
@@ -356,17 +323,14 @@ def percentile(xs, p):
     return xs[lo] + (xs[hi] - xs[lo]) * (k - lo)
 
 
-# Large titles use DEC double-size lines: "ESC # 3" draws a line's top half
-# and "ESC # 4" its bottom half, each cell twice as wide and tall. macOS
-# Terminal.app, xterm, Windows Terminal and Konsole support them; other
-# terminals (iTerm2) show the title twice, so --title-size normal turns
-# them off.
+# Large titles use DEC double-size lines: "ESC # 3" top half, "ESC # 4" bottom.
+# iTerm2 shows the title two times. --title-size normal stops this.
 TITLE = {"large": True}
-_RAW = (("raw",),)  # marks a segment as an escape code that takes no cells
+_RAW = (("raw",),)  # An escape code with no width.
 
 
 class Large:
-    """One line of text, drawn double size (centred)."""
+    """One line of text at double size."""
 
     def __init__(self, text):
         self.text = text
@@ -375,14 +339,13 @@ class Large:
         text = self.text.copy()
         text.justify = "center"
         half = options.max_width // 2
-        # An SVG export (record) and a pipe get the title once, normal size.
+        # SVG export and pipes get normal size.
         if not TITLE["large"] or not console.is_terminal or console.record:
             yield text
             return
         if text.cell_len > half:
-            # Too wide: normal size, still two rows so nothing below moves.
-            # "ESC # 5" makes each row single size again, in case it was
-            # drawn double before (a live count that grew a digit).
+            # Too wide: use normal size in two rows, so the layout stays.
+            # "ESC # 5" resets a row that was double size before.
             line = console.render_lines(text, options, pad=False)[0]
             for row in (line, []):
                 yield Segment("\x1b#5", control=_RAW)
@@ -397,7 +360,7 @@ class Large:
             yield Segment.line()
 
 
-# Solid digits: 3 x 5 pixels, each pixel a full block two cells wide.
+# Digits of 3 x 5 pixels. Each pixel is two cells wide.
 _DIGITS = {
     "0": ["###", "#.#", "#.#", "#.#", "###"],
     "1": [".#.", "##.", ".#.", ".#.", "###"],
@@ -414,7 +377,7 @@ _DIGITS = {
 
 
 def big_number(text, style):
-    """A number (digits and commas) five rows tall, as one Text."""
+    """Make a number five rows tall."""
     rows = ["  ".join("".join("██" if p == "#" else "  "
                               for p in _DIGITS[c][r]) for c in text)
             for r in range(5)]
@@ -426,10 +389,8 @@ KEEP_LOWER = {"systemd", "a", "an", "and", "at", "for", "in", "of", "on",
 
 
 def title(text, sub):
-    """A scene's heading, with the resource setup right under it."""
-    # Capitalize each word's first letter. Words with capitals already
-    # ("gVisor", "VMs"), names spelled in lowercase ("systemd") and short
-    # joining words ("in", "and") stay as they are.
+    """Make a scene heading with the resource limits below it."""
+    # Do not change words that have capitals, or words in KEEP_LOWER.
     text = " ".join(word if any(c.isupper() for c in word) or
                     word in KEEP_LOWER else word[:1].upper() + word[1:]
                     for word in text.split())
@@ -439,14 +400,14 @@ def title(text, sub):
 
 
 def box_title(text, style="bright_white"):
-    """A panel title in style. Panel draws a title's own (whole-text) style
-    in its border colour, so a plain Text(style=...) title on a grey border
-    comes out grey; a styled span keeps its colour."""
+    """Return a styled panel title. A span style is necessary, because
+    Panel shows the style of a Text in the border colour.
+    """
     return Text.assemble((text, style))
 
 
 def limit_banner():
-    """One line naming the cgroup limit every sandbox runs under (or none)."""
+    """Show the cgroup limit of the sandboxes."""
     if LIMIT["cgroup"]:
         parts = []
         if LIMIT["cpus"]:
@@ -471,10 +432,11 @@ _ESCAPES = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|[PX^_\]][^\x07\x1b]*"
 
 
 def read_answer(prompt):
-    """The first letter typed at prompt, lower case ("" for Enter). Escape
-    sequences in the line (a terminal's late answers to a program's queries,
-    mouse reports) are dropped first. The end of input (stdin closed)
-    counts as q."""
+    """Return the first typed letter in lower case.
+
+    Return "" for Enter and "q" at the end of input. Remove escape
+    sequences first, such as late terminal replies and mouse reports.
+    """
     try:
         line = console.input(prompt)
     except EOFError:
@@ -483,8 +445,7 @@ def read_answer(prompt):
 
 
 class SceneNav(Exception):
-    """Raised from wait_to_start() to leave a scene before it starts:
-    choice is "next" (skip it) or "back" (the previous scene)."""
+    """Leave a scene before it starts. choice is "next" or "back"."""
 
     def __init__(self, choice):
         super().__init__(choice)
@@ -492,12 +453,9 @@ class SceneNav(Exception):
 
 
 def wait_to_start(render=None):
-    """Before a scene starts measuring, once everything that can be prepared
-    is ready: draw the scene's live view as it starts (render: heading,
-    body and behind-the-scenes panel, as scene_live draws it), cut to fit
-    above the prompt line, and wait for Enter, so the presenter can
-    introduce it. s skips the scene, b goes to the previous one, q quits
-    (like Ctrl-C)."""
+    """Show the first view of a scene and wait for a key.
+
+    Enter starts, s skips, b goes back, and q quits."""
     if not START["wait"]:
         return
     if render is not None:
@@ -518,11 +476,9 @@ def wait_to_start(render=None):
 
 
 def _draw_over(renderable):
-    """Draw renderable from the top-left corner straight over what is there,
-    every line padded to the full width, cut to the window. Nothing is
-    erased first: rich's Live erases each old line and then writes the new
-    one, and on a large, colourful frame the terminal can show the erased,
-    empty lines for a moment, a blink."""
+    """Draw over the screen without erasing it first.
+
+    Live erases each line before it writes it, and large frames blink."""
     _fit()
     lines = console.render_lines(renderable, console.options, pad=True)
     lines = lines[:console.height]
@@ -538,12 +494,10 @@ def _draw_over(renderable):
 
 
 def _wait_animated(render, moving, prompt, until=None):
-    """Draw render() with prompt below, redrawn as it animates, until a key
-    is pressed (returned) or, with until, that time comes (returns "").
-    prompt may be a function of the seconds left. Keys are read one at a
-    time (cbreak), so the page keeps moving while it waits. It is redrawn
-    20 times a second while moving() is true, else once a second: a full
-    frame is a lot to send over ssh for nothing."""
+    """Animate render() and return the key, or "" at the until time.
+
+    Redraw fast only while moving() is true, to send less data over ssh.
+    """
     tty_in = sys.stdin.isatty()
     saved = termios.tcgetattr(sys.stdin) if tty_in else None
 
@@ -560,7 +514,7 @@ def _wait_animated(render, moving, prompt, until=None):
         drawn = 0.0
         while until is None or time.monotonic() < until:
             now = time.monotonic()
-            if _VIEW["resized"]:  # text re-wrapped: start from a clean screen
+            if _VIEW["resized"]:
                 _VIEW["resized"] = False
                 console.clear()
                 drawn = 0.0
@@ -580,16 +534,13 @@ def _wait_animated(render, moving, prompt, until=None):
         _VIEW["live"] = False
         console.show_cursor(True)
         console.clear()
-        console.print(*FRAME)  # the page as it stands still
+        console.print(*FRAME)
 
 
 def ask_next(args, last=False, upcoming=None, note="", first=False):
-    """After a scene: "next", "back" (to the previous scene), "again" (rerun
-    this one) or "quit". Back and again run the scene from a clean state.
+    """Return "next", "back", "again" or "quit".
 
-    With --auto there is no question; the demo moves on after a delay,
-    counting down to the upcoming scene so nobody thinks it froze. A scene
-    that set ANIMATE["render"] keeps animating while this waits.
+    With --auto, show a countdown and then return "next".
     """
     animate = ANIMATE.pop("render", None)
     moving = ANIMATE.pop("moving", lambda: False)
@@ -621,5 +572,4 @@ def ask_next(args, last=False, upcoming=None, note="", first=False):
         finally:
             _VIEW["prompt"] = None
     choice = {"b": "back", "r": "again", "q": "quit"}.get(answer[:1], "next")
-    # The first scene has no previous one: run it again instead.
     return "again" if first and choice == "back" else choice

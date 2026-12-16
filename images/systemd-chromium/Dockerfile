@@ -1,5 +1,5 @@
-# The systemd image (images/systemd-ubuntu) plus Carbonyl, a Chromium build
-# that renders pages, video included, in the terminal:
+# The systemd image plus Carbonyl, a Chromium that shows pages in the
+# terminal:
 # https://github.com/fathyb/carbonyl
 FROM gvisor-demo/systemd-ubuntu
 

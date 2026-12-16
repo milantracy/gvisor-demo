@@ -1,4 +1,4 @@
-"""Scene 4: pack idle sandboxes onto one host and watch what they cost."""
+"""Scene `density`: start many idle sandboxes and measure their cost."""
 
 import statistics
 import time
@@ -20,13 +20,11 @@ from ..ui import (FRAME, GV, KATA, bar, box_title, console, fmt_cpu, fmt_ms,
                   scene_live, title, wait_to_start, with_activity)
 
 
-# Braille dot bits in fill order: down the left column (dots 1, 2, 3, 7),
-# then down the right (4, 5, 6, 8).
+# Braille dot bits: the left column first, then the right column.
 BRAILLE_DOT = (0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80)
 
-# The ramp fills the memory allowed, stopping while this much room is left:
-# sandboxes use more while they start (up to --parallel of them at once),
-# and at the limit the kernel would start killing them.
+# The ramp stops with this much memory free. Starting sandboxes (up to
+# --parallel at once) use more memory, and at the limit the kernel kills them.
 FULL_MARGIN = 512 * 2**20
 
 PHASES = {"starting": "Starting sandboxes", "all idle": "All idle",
@@ -40,13 +38,10 @@ def run(rs, ref, args, results):
     b = make_bundle(rs.workdir, "density", "exec sleep 1000000")
     kref = ref.get("density", {})
     kata_mib = kref.get("value_mib")
-    # Start latency is measured by probes, one at a time, never by the ramp:
-    # concurrent starts queue on a host-wide kernel lock (pivot_root walks
-    # every host thread under namespace_sem), which says more about the
-    # ramp's own concurrency than about starting one sandbox on a busy host.
+    # Probes measure start latency one at a time. Parallel starts wait on
+    # namespace_sem in pivot_root, so the ramp does not give a correct value.
     pb = make_bundle(rs.workdir, "probe", "echo ready")
     probes = []  # (sandboxes running, [ms of each probe start], t)
-    # batches: start time of each batch, in sampler time (seconds).
     state = {"n": 0, "launch_s": 0.0, "phase": "starting", "batches": [],
              "idle_t": None}
 
@@ -56,8 +51,7 @@ def run(rs, ref, args, results):
     activity.note(f"baseline: host memory steady after {waited:.1f} s"
                   if settled else "baseline: host memory still moving after "
                   f"{waited:.0f} s")
-    # Probe sandboxes come and go between batches; they are not part of
-    # the measured population.
+    # Do not count the probe sandboxes.
     sampler = Sampler(rs.root, args.sample_interval,
                       include=lambda cid: not cid.startswith("probe"))
 
@@ -72,15 +66,8 @@ def run(rs, ref, args, results):
         W = main_width()
         ncpu = cpu_capacity()
 
-        # 1. Sandboxes up and running: one Braille dot per sandbox launched so
-        # far, so the grid grows live. A character holds 8 dots (2 x 4,
-        # filled down the left column, then the right), so a row holds 8
-        # sandboxes per column. A character has one colour, so its dots
-        # share the worst state among them: red if any failed, else amber
-        # if any is starting, else green; sandboxes start in order, so only
-        # the grid's growing end mixes. Nothing shows where the grid will
-        # end: that is not known in advance, the ramp just stops when memory
-        # use reaches the mark.
+        # One Braille dot for each sandbox. A character has one colour, so
+        # it shows the worst state of its 8 sandboxes.
         launched = [x for x in boxes_state if x != "waiting"]
         cols = max(10, W - 4)
         grid = Text(no_wrap=True)
@@ -121,8 +108,6 @@ def run(rs, ref, args, results):
         progress = Panel(head, border_style="grey30", title_align="left",
                          title=box_title(title))
 
-        # 3. The headline: memory per sandbox against the Kata reference.
-        # It shares a row with the per-sandbox table.
         left_w = (W - 1) * 3 // 5
         bw = max(10, left_w - 12 - 26 - 8)
         cmp = Table.grid(padding=(0, 2))
@@ -143,11 +128,8 @@ def run(rs, ref, args, results):
             if dirty:
                 lines.insert(0, Text(f"{kata_mib / dirty:.0f}× less private "
                                      "memory per sandbox", style="bold gold1"))
-            # How many fit in all the memory allowed, from what each
-            # sandbox has added to the same count the ramp stops on (the
-            # cgroup's memory.current), so the two agree and other host
-            # activity can't skew it. Kept from the last reading with
-            # sandboxes running, since the final frame comes after teardown.
+            # Use memory.current, as the ramp does, so the two agree. Keep
+            # the last value, because the final frame comes after teardown.
             if n and "mem0" in state and state["phase"] in ("starting",
                                                            "all idle"):
                 used, cap = memory_use()
@@ -165,10 +147,8 @@ def run(rs, ref, args, results):
                     (f"{int(cap / 2**20 / kata_mib):,} Kata",
                      f"bold {KATA}"),
                     ("  when its memory is full", "bright_white")))
-        # The same cost three ways, said openly: private memory (the Kata
-        # source's metric); what the cgroup counts, which adds the kernel
-        # memory billed to it (page tables, kernel stacks, slab); and what
-        # the host lost, which adds kernel memory billed to no cgroup.
+        # Show three costs: private memory (as Kata measures it), cgroup
+        # memory with kernel memory, and host RAM.
         host_each = p["host_mib"] / n if n and p.get("host_mib") else 0
         if dirty and "each_cg" in state and host_each:
             say = "bright_white"
@@ -184,7 +164,6 @@ def run(rs, ref, args, results):
                          title=box_title("Memory per sandbox"),
                          title_align="left")
 
-        # 4. History: one panel per metric, all on the same time axis.
         t_max = max([series[-1]["t"] if series else 0] +
                     [x[2] for x in probes] + [1])
         metrics = [
@@ -207,8 +186,7 @@ def run(rs, ref, args, results):
             cw = max(10, pw - 4 - ylab_w - 1)
             now = pts[-1][1] if pts else None
             peak = max(v for _, v in pts) if pts else None
-            # No batch ticks: with dozens of batches they merge into a comb.
-            # Only the "all idle" mark (┊) is drawn.
+            # Do not show batch marks. Many batches make the chart unclear.
             rows = line_chart(pts, t_max, cw, 3, HIST, fmt,
                               idle_t=state["idle_t"], ylab_w=ylab_w)
             head = Text.assemble((name, "bright_white"), ("   ", ""),
@@ -247,7 +225,6 @@ def run(rs, ref, args, results):
                      title=box_title(f"Each of {len(boxes):,} sandboxes, "
                                      "measured alone"))
 
-        # The two boxes side by side, as tall as the taller one.
         tall = max(len(console.render_lines(p, console.options.update_width(w),
                                             pad=False))
                    for p, w in ((headline, left_w), (each, W - left_w - 1)))
@@ -266,14 +243,14 @@ def run(rs, ref, args, results):
         return Group(*parts)
 
     def render():
-        # One square per sandbox needs the rows the panel would take below.
+        # The grid has one square per sandbox, so it needs the rows that the
+        # activity panel would use below it.
         return with_activity(body(), below=False)
 
     boxes_state = []  # per sandbox, by index: waiting/starting/ready/failed
 
     def start(cid):
-        """Start one sandbox; False if it failed (it shows red in the grid,
-        and the ramp stops: the node is full)."""
+        """Start one sandbox. Return False if it fails."""
         i = int(cid[1:])
         boxes_state[i] = "starting"
         try:
@@ -290,14 +267,14 @@ def run(rs, ref, args, results):
         events.append((time.monotonic() - sampler.t0, msg))
 
     def host_mib():
-        """Host RAM used now, read directly (the sampler may lag a tick)."""
+        """Return the host RAM used now. The sampler can be late."""
         return (sampler.base_avail - available_kib()) / 1024
 
     def probe():
-        """Start args.probes sandboxes one at a time, as in scene 2."""
+        """Start args.probes sandboxes one at a time."""
         activity.note(f"probe: {args.probes} single starts, timed, with "
                       f"{state['n']} sandboxes running")
-        # Fixed-width IDs, so no ID is a prefix of another (see checkpoint).
+        # Fixed-width IDs, so no ID is a prefix of another.
         ms = [time_to_ready(rs, pb, f"probe{len(probes):04d}-{i:03d}")
               for i in range(args.probes)]
         ms = [x for x in ms if x]
@@ -305,8 +282,7 @@ def run(rs, ref, args, results):
             probes.append((state["n"], ms, time.monotonic() - sampler.t0))
 
     results.setdefault("host", host_facts())
-    # Bundles made, memory settled: start on Enter. The sampler starts after
-    # it, so the charts' clock starts with the scene.
+    # Start the sampler after Enter, so the chart time starts with the scene.
     wait_to_start(render)
     sampler.start()
     try:
@@ -320,13 +296,8 @@ def run(rs, ref, args, results):
                if probes else f"baseline after {waited:.1f} s")
             ram = host_mib()
             live.update(render())
-            # Stop at --density sandboxes, or earlier when memory is full:
-            # at --density-mem percent of the memory allowed if given, else
-            # with FULL_MARGIN of room left. Before each
-            # batch, the memory each sandbox has taken so far predicts where
-            # the batch would end; a batch that would pass the mark is cut
-            # short, so the ramp stops just under it. A sandbox that fails to
-            # start also ends the ramp.
+            # Stop at --density sandboxes, or when memory is full. We make a
+            # batch smaller if it would go past the memory mark.
             mark = args.density_mem or 100
             state["mem0"] = used0 = memory_use()[0]
             with ThreadPoolExecutor(args.parallel) as ex:
@@ -357,8 +328,7 @@ def run(rs, ref, args, results):
                             live.update(render())
                             time.sleep(0.1)
                     except BaseException:
-                        # Ctrl-C: drop the starts not begun yet, so that
-                        # leaving the pool waits only for those running.
+                        # Ctrl-C: cancel the starts that are not running.
                         for f in futs:
                             f.cancel()
                         raise
@@ -406,9 +376,9 @@ def run(rs, ref, args, results):
             if kata_mib and dirty_now:
                 msg += f", {kata_mib / dirty_now:.0f}× less than Kata"
             ev(msg)
-            # Stop sampling first, so the results describe the full host.
+            # Stop the sampler before teardown.
             sampler.stop()
-            state["mem_now"] = memory_use()  # the final frame comes later
+            state["mem_now"] = memory_use()
             state["phase"] = "tearing down"
             activity.note(f"tearing down {state['n']} sandboxes")
             t0 = time.monotonic()

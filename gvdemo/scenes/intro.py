@@ -1,5 +1,4 @@
-"""The opening page: the gVisor logo as pixel art, with a glare that sweeps
-across it now and then."""
+"""The opening page: the gVisor logo with a glare."""
 
 import collections
 import random
@@ -13,30 +12,24 @@ from rich.text import Text
 from ..logo_pixels import ART
 from ..ui import ANIMATE, console, out
 
-# The logo's own colours on the terminal's background. Its navy lettering
-# would vanish on a dark terminal, so the wordmark is white (as logos do on
-# dark backgrounds); the helmet keeps its navy, white and gold.
+# The wordmark is white because navy is not visible on a dark terminal.
 COLOURS = {"w": "#ffffff", "n": "#262262", "g": "#fbb03b", "t": "#ffffff"}
 RGB = {k: tuple(int(v[i:i + 2], 16) for i in (1, 3, 5))
        for k, v in COLOURS.items()}
 
-# Quadrant blocks by which of a cell's 4 pixels are in the foreground
-# colour: top-left 1, top-right 2, bottom-left 4, bottom-right 8.
+# Index bits: top-left 1, top-right 2, bottom-left 4, bottom-right 8.
 QUADRANTS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
 
-# The glare: a band of light that sweeps across the logo, leaning right,
-# every few seconds at random. Pixels in the band move toward GLARE_RGB,
-# most at its middle. Only the helmet catches it, not the wordmark or the
-# background. GLARE_RGB is a light icy blue, not white: the helmet's face is
-# white already and would not show a white glare.
-GLARE_S = 1.8            # one sweep, left to right
-GLARE_GAP = (0.8, 2.0)   # seconds between sweeps, at random
-GLARE_W = 0.08           # the band's half width, as a fraction of the logo
-GLARE_MAX = 0.8          # how far the brightest pixel moves toward it
-GLARE_RGB = (196, 236, 255)  # the glare's colour: a light icy blue
+# The glare is light blue, because a white glare does not show on the
+# white helmet.
+GLARE_S = 1.8            # seconds for one sweep
+GLARE_GAP = (0.8, 2.0)   # seconds between sweeps
+GLARE_W = 0.08           # half width, as a fraction of the logo
+GLARE_MAX = 0.8          # how far the brightest pixel moves toward GLARE_RGB
+GLARE_RGB = (196, 236, 255)
 GLARE_LEAN = 0.8         # pixels to the right per pixel up
 
-REPO = "github.com/milantracy/gvisor-demo"  # where the demo's code is
+REPO = "github.com/milantracy/gvisor-demo"
 
 
 def hexc(c):
@@ -44,15 +37,11 @@ def hexc(c):
 
 
 def cell(px):
-    """(glyph, Style) for one cell from its 4 pixels (TL, TR, BL, BR), each
-    an RGB tuple or None (clear). A cell shows 2 colours at most; a third is
-    drawn as the closer of the two.
+    """Return (glyph, Style) for 4 pixels (TL, TR, BL, BR), each RGB or None.
 
-    A cell's background colour fills the whole cell, but a block glyph can
-    stop short of the line's full height and leave a thin gap between rows
-    (Terminal.app does). So solid areas are background colour, and in a
-    two-colour cell the larger part is the background, the smaller the
-    glyph. Only cells on the logo's edge, half clear, need a glyph alone."""
+    Use the background colour for the larger part. Some terminals, such as
+    Terminal.app, leave a gap between rows of block glyphs.
+    """
     common = [k for k, _ in collections.Counter(px).most_common(2)]
     if len(common) == 1:
         k = common[0]
@@ -62,7 +51,7 @@ def cell(px):
         return min(common, key=lambda c: sum(
             (a - b) ** 2 for a, b in zip(k or (0, 0, 0), c or (0, 0, 0))))
     px = [k if k in common else near(k) for k in px]
-    if None in common:  # an edge: the coloured part as a glyph
+    if None in common:  # an edge
         fg, bg = common[1] if common[0] is None else common[0], None
     else:  # common[0] is the larger part
         bg, fg = common
@@ -72,9 +61,7 @@ def cell(px):
 
 
 class Logo:
-    """The largest pixel-art logo that fits, drawn with quadrant blocks:
-    2 x 2 pixels per character cell. glare is where the glare's band is,
-    from 0 (left edge) to 1 (right edge), or None."""
+    """Draw the largest logo that fits. glare is from 0 to 1, or None."""
 
     def __init__(self, glare=None):
         self.glare = glare
@@ -99,7 +86,7 @@ class Logo:
             if k == ".":
                 return None
             c = RGB[k]
-            if self.glare is not None and k != "t":  # the helmet, not text
+            if self.glare is not None and k != "t":  # only the helmet
                 d = abs((x + (h - y) * GLARE_LEAN) / span - self.glare)
                 if d < GLARE_W:
                     f = GLARE_MAX * (1 - d / GLARE_W)
@@ -121,14 +108,13 @@ class Logo:
 
 
 class Glare:
-    """When the glare sweeps: at random intervals of GLARE_GAP seconds."""
+    """Set the time of each glare sweep."""
 
     def __init__(self):
         self.start = time.monotonic() + random.uniform(0.5, 1.5)
 
     def position(self):
-        """Where the band is now (it starts and ends off the logo), or None
-        between sweeps."""
+        """Return the glare position, or None between sweeps."""
         t = (time.monotonic() - self.start) / GLARE_S
         if t < 0:
             return None
@@ -151,7 +137,6 @@ def page(glare=None):
 def run(rs, ref, args, results):
     console.clear()
     out(page())
-    # While the page waits for the presenter, the glare sweeps now and then.
     glare = Glare()
     ANIMATE["render"] = lambda: page(glare.position())
     ANIMATE["moving"] = lambda: glare.position() is not None
