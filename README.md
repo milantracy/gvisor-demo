@@ -11,12 +11,13 @@ short cloud note in scene 1).
 You need a Linux host with root access. These steps are for Ubuntu or
 Debian.
 
-1.  Install Python's `rich` library, a static `busybox`, and `zstd` (to
-    unpack gVisor's release). Install `rich` for the system Python: the demo
-    runs with `sudo`, which does not see a `pip install --user`.
+1.  Install a static `busybox`, `zstd` (to unpack gVisor's release), and
+    [uv](https://docs.astral.sh/uv/getting-started/installation/), which
+    manages the demo's Python dependencies:
 
     ```
-    sudo apt install python3-rich busybox-static zstd
+    sudo apt install busybox-static zstd
+    curl -LsSf https://astral.sh/uv/install.sh | sh
     ```
 
 2.  Install `runsc`, gVisor's runtime (see
@@ -39,7 +40,16 @@ Debian.
     sudo ./demo.py
     ```
 
-There is nothing to build. Use a terminal of at least 110×45. The demo
+There is nothing to build. On each start, `demo.py` makes sure that
+`.venv` matches `uv.lock`, with `uv sync`. The demo then runs in `.venv`.
+If you own the clone, uv runs as you under `sudo`, so you own `.venv`. If
+root owns the clone, or the owner has no home directory, uv runs as root:
+install uv for root. After the first start, the demo does not need network
+access to start.
+
+To run the tests: `uv run python -m unittest discover tests`.
+
+Use a terminal of at least 110×45. The demo
 limits its sandboxes to 16 CPUs and 32 GiB with a cgroup v2 group (the
 default on current distributions). On a host without cgroup v2, or to give
 the sandboxes the whole host, add `--no-limit`.

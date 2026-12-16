@@ -14,12 +14,131 @@ import hashlib
 import io
 import json
 import os
+import pwd
 import shutil
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+VENV = HERE / ".venv"
+BOOTSTRAP = "GVDEMO_BOOTSTRAP"  # set before the demo starts again in .venv
+
+
+def venv_owner():
+    """Return the pwd entry of the user who must own .venv, or None.
+
+    If root runs the demo in a clone that a user owns, it is that user.
+    None means: run uv as the current user. If the owner has no pwd entry
+    or no home, root runs uv and owns .venv.
+    """
+    uid = os.stat(HERE).st_uid
+    if os.geteuid() != 0 or uid == 0:
+        return None
+    try:
+        user = pwd.getpwuid(uid)
+    except KeyError:
+        return None
+    # uv needs a home for its cache.
+    return user if Path(user.pw_dir).is_dir() else None
+
+
+def root_home():
+    return Path(pwd.getpwuid(0).pw_dir).resolve()
+
+
+INSTALL_UV = "https://docs.astral.sh/uv/getting-started/installation/"
+
+
+def find_uv(user):
+    """Find uv in the home of the user who runs it, or on PATH.
+
+    The PATH from sudo does not include ~/.local/bin. Root uses its home
+    from the password database, not $HOME, which sudo can keep.
+    """
+    if user:
+        home = Path(user.pw_dir)
+    elif os.geteuid() == 0:
+        home = root_home()
+    else:
+        home = Path.home()
+    for d in (".local/bin", ".cargo/bin"):
+        if os.access(home / d / "uv", os.X_OK):
+            return str(home / d / "uv")
+    found = shutil.which("uv")
+    who = (f"user {user.pw_name}, who owns {HERE}" if user else
+           "root" if os.geteuid() == 0 else "this user")
+    # Another user cannot run a uv in root's home.
+    if found and user and root_home() != Path("/") and \
+            Path(found).resolve().is_relative_to(root_home()):
+        sys.exit(f"uv is only in root's home ({found}). Install uv as {who}: "
+                 f"see {INSTALL_UV}")
+    if found:
+        return found
+    sys.exit(f"This demo needs uv. Install it as {who}: see {INSTALL_UV}")
+
+
+def clean_env(home, name):
+    """Return a small environment for uv, as `sudo -u user -H` gives."""
+    env = {k: v for k, v in os.environ.items()
+           if k in ("PATH", "LANG", "TERM") or k.lower().endswith("_proxy")}
+    env.update(HOME=home, USER=name, LOGNAME=name)
+    return env
+
+
+def uv_run_args(user):
+    """Return the subprocess.run arguments for uv.
+
+    Under root, uv gets a clean environment, so variables that sudo keeps
+    cannot change what uv does. As the owner, uv also gets their ids.
+    """
+    if user:
+        return dict(user=user.pw_uid, group=user.pw_gid,
+                    extra_groups=os.getgrouplist(user.pw_name, user.pw_gid),
+                    env=clean_env(user.pw_dir, user.pw_name))
+    if os.geteuid() == 0:
+        return dict(env=clean_env(str(root_home()), "root"))
+    # The demo runs .venv/bin/python, so uv must sync .venv.
+    return dict(env={k: v for k, v in os.environ.items()
+                     if k != "UV_PROJECT_ENVIRONMENT"})
+
+
+def ensure_venv():
+    """Run this script again in .venv. Under root, uv runs as venv_owner()."""
+    if Path(sys.prefix).resolve() == VENV.resolve():
+        os.environ.pop(BOOTSTRAP, None)
+        return
+    if os.environ.get(BOOTSTRAP):
+        sys.exit(f"{VENV}/bin/python does not run in {VENV}. "
+                 f"Remove {VENV} and start again.")
+    user = venv_owner()
+    run = uv_run_args(user)
+    sync = [find_uv(user), "sync", "--quiet", "--locked",
+            "--project", str(HERE)]
+    # Sync only if .venv is out of date: --compile-bytecode takes about
+    # 140 ms. The .pyc files make imports faster.
+    if subprocess.run([*sync, "--check"], stderr=subprocess.DEVNULL,
+                      **run).returncode:
+        if subprocess.run([*sync, "--compile-bytecode"], **run).returncode:
+            hint = "" if os.access(HERE, os.W_OK) else " Run it with sudo."
+            sys.exit(f"uv sync failed: could not set up {VENV}.{hint}")
+    python = VENV / "bin" / "python"
+    if not os.access(python, os.X_OK):
+        sys.exit(f"uv sync did not make {python}.")
+    # As root: -B writes no .pyc files into the clone or .venv, because the
+    # owner cannot update or remove root-owned files with uv later. -I
+    # ignores PYTHON* variables and the user site directory.
+    flags = ["-I", "-B"] if os.geteuid() == 0 else []
+    os.environ[BOOTSTRAP] = "1"
+    os.execv(python, [str(python), *flags, str(Path(__file__).resolve()),
+                      *sys.argv[1:]])
+
+
+# rich is only in .venv, so this must run before the imports below.
+if __name__ == "__main__":
+    ensure_venv()
+
 sys.path.insert(0, str(HERE))  # also works under `python3 -I`
 
 from rich.console import Console  # noqa: E402

@@ -26,7 +26,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-PYTHONDONTWRITEBYTECODE=1 python3 -c \
+# The demo's virtual environment, which demo.py creates on its first start.
+if [[ ! -x .venv/bin/python ]]; then
+  echo "No .venv: run sudo ./demo.py once first." >&2
+  exit 1
+fi
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -c \
   "from gvdemo.scenes.systemd import make_systemd_bundle; make_systemd_bundle('$WORK')"
 
 echo "Booting systemd in gVisor…"
