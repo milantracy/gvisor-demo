@@ -15,6 +15,9 @@ from ..ui import (FRAME, GV, bar, big_number, box_title, console, fmt_ms,
                   main_width, meter, out, percentile, scene_live, title,
                   wait_to_start, with_activity)
 
+LEVELS = (1, 10, 20, 50, 100)  # sandboxes starting at once, per level
+LEVEL_S = 5  # seconds to run each level
+
 
 def workers(n):
     """Return the label of a level."""
@@ -27,7 +30,6 @@ def run(rs, ref, args, results):
               "How fast sandboxes are created and destroyed, as more run at "
               "once"))
     b = make_bundle(rs.workdir, "churn", "echo ready")
-    levels = [int(x) for x in args.churn_levels.split(",") if x.strip()]
     ncpu = cpu_capacity()
     scale = {}  # "bar": the full bar length, once it is fixed
     rows = []  # one dict for each finished level
@@ -35,7 +37,7 @@ def run(rs, ref, args, results):
     cur = {"level": None, "t0": 0.0, "lives": [], "stop": None}
     lock = threading.Lock()
     rules = Text("\n".join(f"• {x}" for x in (
-        f"Each level runs for {args.churn_seconds:g} seconds",
+        f"Each level runs for {LEVEL_S:g} seconds",
         "Each worker creates a sandbox, waits until it is destroyed, then "
         "creates the next")), style="bright_white")
 
@@ -59,21 +61,20 @@ def run(rs, ref, args, results):
         head.add_column(no_wrap=True)
         with lock:
             lives = list(cur["lives"])
-        secs = args.churn_seconds
         if cur["level"] is not None:
-            elapsed = min(secs, time.monotonic() - cur["t0"])
-            frac = elapsed / secs
-            n = sum(1 for r, _, _ in lives if r <= cur["t0"] + secs)
+            elapsed = min(LEVEL_S, time.monotonic() - cur["t0"])
+            frac = elapsed / LEVEL_S
+            n = sum(1 for r, _, _ in lives if r <= cur["t0"] + LEVEL_S)
             label = Text(workers(cur["level"]), style="bold white")
             note = f"with {workers(cur['level'])}"
-            step = f"level {len(rows) + 1} / {len(levels)}"
+            step = f"level {len(rows) + 1} / {len(LEVELS)}"
         else:
             # Between levels, show the last level. At the end, show the best.
-            done = len(rows) == len(levels)
+            done = len(rows) == len(LEVELS)
             last = None
             if rows:
                 last = max(rows, key=lambda r: r["rate"]) if done else rows[-1]
-            elapsed = secs if last else 0.0
+            elapsed = LEVEL_S if last else 0.0
             frac = 1.0 if rows else 0.0
             n = last["ready"] if last else 0
             label = Text("Finished" if done else "Starting" if not rows
@@ -81,8 +82,8 @@ def run(rs, ref, args, results):
             note = (f"best level: {workers(last['level'])}" if done
                     else f"with {workers(last['level'])}" if last
                     else "")
-            step = f"level {len(rows)} / {len(levels)}"
-        when = (f"{secs:g} seconds" if elapsed >= secs
+            step = f"level {len(rows)} / {len(LEVELS)}"
+        when = (f"{LEVEL_S:g} seconds" if elapsed >= LEVEL_S
                 else f"{elapsed:.1f} seconds")
         headline = Table.grid(padding=(0, 3))
         headline.add_column()
@@ -137,12 +138,12 @@ def run(rs, ref, args, results):
         """Return the running level's numbers so far, or None."""
         if cur["level"] is None:
             return None
-        elapsed = min(args.churn_seconds, time.monotonic() - cur["t0"])
+        elapsed = min(LEVEL_S, time.monotonic() - cur["t0"])
         if elapsed < 0.5:  # too few sandboxes for a steady rate
             return None
         with lock:
             st = life_stats(list(cur["lives"]),
-                            cur["t0"] + args.churn_seconds)
+                            cur["t0"] + LEVEL_S)
         if not st:
             return None
         return {"level": cur["level"], "rate": st["n"] / elapsed,
@@ -151,7 +152,7 @@ def run(rs, ref, args, results):
 
     def chart(W):
         """Show one rate bar per level."""
-        lw = max(len(workers(lv)) for lv in levels)
+        lw = max(len(workers(lv)) for lv in LEVELS)
         bw = max(10, W - 4 - lw - 7 - 54 - 6)
         live = live_row()
         shown = rows + ([live] if live else [])
@@ -173,7 +174,7 @@ def run(rs, ref, args, results):
                           " · destroyed ",
                           (f"+{fmt_ms(r['destroy'])}", "bold cyan"),
                           f" · {r['cpu']:.1f} CPUs"))
-        for lv in levels[len(shown):]:
+        for lv in LEVELS[len(shown):]:
             g.add_row(Text(workers(lv), style="grey50"), Text(""),
                       Text("…", style="grey50"), "")
         lines = [g]
@@ -193,13 +194,13 @@ def run(rs, ref, args, results):
         return with_activity(body())
 
     def level(n, idx):
-        """Run n workers for args.churn_seconds and return the numbers."""
+        """Run n workers for LEVEL_S and return the numbers."""
         seq = iter(range(10**6))
         with lock:
             cur.update(level=n, lives=[])
         cur["b0"] = b0 = cpu_busy_s()
         cur["t0"] = t0 = time.monotonic()
-        stop = t0 + args.churn_seconds
+        stop = t0 + LEVEL_S
 
         def worker():
             while time.monotonic() < stop:
@@ -227,20 +228,20 @@ def run(rs, ref, args, results):
             st = life_stats(cur["lives"], stop)
         st = st or {"n": 0, "start": 0, "start95": 0, "destroy": 0, "life": 0}
         return {"level": n, "ready": st["n"],
-                "rate": st["n"] / args.churn_seconds,
+                "rate": st["n"] / LEVEL_S,
                 "start": st["start"], "start95": st["start95"],
                 "destroy": st["destroy"], "life": st["life"],
-                "cpu": (b1 - b0) / args.churn_seconds}
+                "cpu": (b1 - b0) / LEVEL_S}
 
     wait_to_start(render)
     with scene_live(render, refresh_per_second=8) as live:
-        for i, n in enumerate(levels):
-            activity.note(f"level {n}: {n} workers for {args.churn_seconds:g} s")
+        for i, n in enumerate(LEVELS):
+            activity.note(f"level {n}: {n} workers for {LEVEL_S:g} s")
             rows.append(level(n, i))
             cur["level"] = None
             live.update(render())
             time.sleep(1)  # let the host become stable
         FRAME.append(render())
 
-    results["churn"] = {"seconds_per_level": args.churn_seconds,
+    results["churn"] = {"seconds_per_level": LEVEL_S,
                         "levels": rows}

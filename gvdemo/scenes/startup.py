@@ -20,6 +20,8 @@ from ..ui import (FRAME, GV, KATA, bar, console, fmt_ms, histogram, main_width,
 TIME = "bold cyan"
 LABEL = "white"
 STARTING = "starting"
+RUNS = 200  # sandboxes started one after another
+BURST = 200  # sandboxes started at once
 
 
 def state_of(x):
@@ -46,7 +48,7 @@ def run(rs, ref, args, results):
     kref = ref.get("startup", {})
 
     # Per sandbox: None, STARTING, the time in ms, or False if it failed.
-    runs, burst = [None] * args.runs, [None] * args.burst
+    runs, burst = [None] * RUNS, [None] * BURST
     seq = []
     state = {"phase": "sequential"}
 
@@ -112,9 +114,9 @@ def run(rs, ref, args, results):
         started = any(state_of(x) != "waiting" for x in runs)
         parts = [legend,
                  Panel(Group(*seq_parts),
-                       title=f"One at a time: {args.runs} sandboxes in sequence",
+                       title=f"One at a time: {RUNS} sandboxes in sequence",
                        border_style="white",
-                       subtitle=f"{n_done}/{args.runs} ready" if started
+                       subtitle=f"{n_done}/{RUNS} ready" if started
                        else None)]
         if kata_ms:
             parts.append(source_line(kref))
@@ -141,7 +143,7 @@ def run(rs, ref, args, results):
     wait_to_start(render)
     with scene_live(render, refresh_per_second=20) as live:
         t0 = time.monotonic()
-        for i in range(args.runs):
+        for i in range(RUNS):
             runs[i] = STARTING
             dt = time_to_ready(rs, b, f"s{i:04d}")
             runs[i] = dt or False
@@ -154,15 +156,15 @@ def run(rs, ref, args, results):
         # All workers start together at a barrier. Latency is still timed
         # from each sandbox's own `runsc run`. Workers do not redraw the
         # screen, because redraws from 200 threads made the launches slow.
-        go = threading.Barrier(args.burst + 1)
+        go = threading.Barrier(BURST + 1)
 
         def one(i):
             go.wait()
             burst[i] = time_to_ready(rs, b, f"b{i:04d}") or False
 
-        with ThreadPoolExecutor(args.burst) as ex:
-            futs = [ex.submit(one, i) for i in range(args.burst)]
-            for i in range(args.burst):
+        with ThreadPoolExecutor(BURST) as ex:
+            futs = [ex.submit(one, i) for i in range(BURST)]
+            for i in range(BURST):
                 burst[i] = STARTING
             t0 = time.monotonic()
             go.wait()

@@ -9,7 +9,6 @@ Usage: sudo ./demo.py [all|intro|anywhere|systemd|startup|churn|cr|density|summa
 
 import argparse
 import fcntl
-import hashlib
 import json
 import os
 import pwd
@@ -21,6 +20,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 VENV = HERE / ".venv"
+WORKDIR = Path("/tmp/gvisor-demo/work")  # bundles, logs, images, runsc state
+REFERENCE = HERE / "kata_reference.json"
 BOOTSTRAP = "GVDEMO_BOOTSTRAP"  # set before the demo starts again in .venv
 
 
@@ -159,21 +160,15 @@ def parse_size(text):
     return int(t)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__,
+def parse_args(argv=None):
+    # No prefixes: an unknown or old option must fail. It must not match a
+    # longer option (--runs would match --runsc).
+    ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     # Python 3.12 rejects a list default with choices. No scenes means all.
     ap.add_argument("scenes", nargs="*", choices=["all", *SCENES])
     ap.add_argument("--runsc", default=shutil.which("runsc") or "runsc")
     ap.add_argument("--platform", default=None, help="runsc --platform")
-    ap.add_argument("--workdir", default="/tmp/gvisor-demo/work")
-    ap.add_argument("--reference", default=str(HERE / "kata_reference.json"))
-    ap.add_argument("--runs", type=int, default=200, help="sequential startups")
-    ap.add_argument("--burst", type=int, default=200, help="concurrent startups")
-    ap.add_argument("--churn-levels", default="1,10,20,50,100",
-                    help="sandbox churn: sandboxes starting at once, per level")
-    ap.add_argument("--churn-seconds", type=float, default=5,
-                    help="sandbox churn: seconds to run each level")
     ap.add_argument("--cr-mb", type=int, default=128,
                     help="checkpoint/restore: size of the app's in-memory "
                          "index, MiB (sets its warm-up time)")
@@ -226,7 +221,11 @@ def main():
                     help="run the scenes in a loop, unattended, moving on "
                          f"after {KIOSK_DELAY_S} s on each finished scene; "
                          "Ctrl-C stops")
-    args = ap.parse_args()
+    return ap.parse_args(argv)
+
+
+def main():
+    args = parse_args()
 
     if os.geteuid() != 0:
         sys.exit("runsc needs root: run with sudo")
@@ -243,19 +242,17 @@ def main():
     scenes = args.scenes
     if not scenes or "all" in scenes:
         scenes = list(SCENES)
-    ref = json.loads(Path(args.reference).read_text()) \
-        if Path(args.reference).exists() else {}
-    # Each run deletes all sandboxes in its work dir, so allow only one run.
-    lock_path = Path(args.workdir).parent / f".{Path(args.workdir).name}.lock"
+    ref = json.loads(REFERENCE.read_text()) if REFERENCE.exists() else {}
+    # Each run deletes all sandboxes in the work dir, so allow only one run.
+    lock_path = WORKDIR.parent / f".{WORKDIR.name}.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock = open(lock_path, "a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.seek(0)
-        sys.exit(f"another demo run (pid {lock.read().strip() or '?'}) is "
-                 f"using {args.workdir}; stop it, or pass a different "
-                 "--workdir")
+        sys.exit(f"Another demo (pid {lock.read().strip() or '?'}) is "
+                 "running. Stop it first.")
     lock.seek(0)
     lock.truncate()
     lock.write(str(os.getpid()))
@@ -270,12 +267,10 @@ def main():
         if cpus != args.cpus or (mem and mem < parse_size(args.memory)):
             console.print(f"[yellow]This host has {os.cpu_count()} CPUs and "
                           f"{total / 2**30:.0f} GiB; limiting to what it has.")
-        # Use one cgroup for each work dir.
-        cg_name = "gvisor-demo-" + hashlib.sha1(
-            str(Path(args.workdir).resolve()).encode()).hexdigest()[:8]
+        cg_name = "gvisor-demo"
         limit_node(cg_name, cpus, mem)
     flags = [f"--platform={args.platform}"] if args.platform else []
-    rs = Runsc(args.runsc, args.workdir, flags)
+    rs = Runsc(args.runsc, WORKDIR, flags)
     rs.cleanup()
     rs.root.mkdir(parents=True, exist_ok=True)
     results = {}
