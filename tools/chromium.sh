@@ -43,8 +43,8 @@ make_systemd_bundle(sys.argv[1])' "$WORK"
 
 echo "Booting systemd in gVisor…"
 r run --bundle "$WORK/bundles/systemd" -detach "$CID"
-until r exec "$CID" systemctl is-system-running 2>/dev/null |
-    grep -qE 'running|degraded'; do
+until [[ $(r exec "$CID" systemctl is-system-running 2>/dev/null) =~ \
+         running|degraded ]]; do
   sleep 0.2
 done
 
