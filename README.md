@@ -37,32 +37,30 @@ Debian.
     ```
     git clone https://github.com/milantracy/gvisor-demo.git
     cd gvisor-demo
-    uv sync          # makes .venv with the dependencies from uv.lock
-    sudo ./demo.py   # runs in .venv
+    uv sync                          # makes .venv from uv.lock
+    sudo .venv/bin/python demo.py    # root runs the Python in .venv
     ```
 
-If `.venv` does not match `uv.lock`, `demo.py` runs `uv sync` again before
-it starts. Under `sudo`, uv runs as the owner of the clone, so `.venv`
-stays yours. If root owns the clone, or the owner has no home directory,
-uv runs as root: install uv for root. After `uv sync`, the demo does not
-need network access to start.
+Run `uv sync` as yourself, not with `sudo`, so that `.venv` stays yours.
+Run it again after a `git pull` that changes `uv.lock`. After `uv sync`,
+the demo does not need network access to start.
 
 Use a terminal of at least 110×45.
 
 The `systemd` scene needs Docker. On the first run, it also needs network
 access to build its image (about 620 MB). Its Chromium step plays a YouTube
 video. To skip this scene, name the other scenes:
-`sudo ./demo.py intro anywhere startup churn cr density summary`.
+`sudo .venv/bin/python demo.py intro anywhere startup churn cr density summary`.
 
 To run the tests: `uv run python -m unittest discover tests`.
 
 ## Run
 
 ```
-sudo ./demo.py              # all scenes
-sudo ./demo.py startup cr   # some scenes
-sudo ./demo.py --kiosk      # loop without a presenter, 7 s per scene
-sudo ./demo.py --no-limit   # let sandboxes use the full host
+sudo .venv/bin/python demo.py              # all scenes
+sudo .venv/bin/python demo.py startup cr   # some scenes
+sudo .venv/bin/python demo.py --kiosk      # loop without a presenter, 7 s per scene
+sudo .venv/bin/python demo.py --no-limit   # let sandboxes use the full host
 ```
 
 Keys:
@@ -172,4 +170,4 @@ Parallel starts wait on a kernel lock: `pivot_root` holds `namespace_sem`
 and walks all host threads. Probe results: 78–86 ms with 200 sandboxes
 running, 104 ms with 1000.
 
-Run `./demo.py --help` for all options.
+Run `uv run demo.py --help` for all options.

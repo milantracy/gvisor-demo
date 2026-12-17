@@ -30,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ ! -x .venv/bin/python ]]; then
-  echo "No .venv: run sudo ./demo.py once first." >&2
+  echo "No .venv: run uv sync first." >&2
   exit 1
 fi
 .venv/bin/python -I -B -c '

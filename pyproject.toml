@@ -9,6 +9,8 @@ dependencies = ["rich>=13"]
 [tool.uv]
 # Not an installable package: uv only manages the dependencies in .venv.
 package = false
+# Root writes no .pyc files, so uv compiles the dependencies at sync time.
+compile-bytecode = true
 
 [tool.ruff.lint]
 # Syntax errors and Pyflakes checks only (no style rules).

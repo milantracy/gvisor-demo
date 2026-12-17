@@ -1,8 +1,9 @@
-"""demo.py options."""
+"""demo.py start and options."""
 
 import ast
 import contextlib
 import io
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -30,6 +31,23 @@ def args_reads():
                     and node.attr not in dir(list)):
                 found.add((node.attr, path.relative_to(REPO)))
     return found
+
+
+class StartTest(unittest.TestCase):
+    def test_no_rich(self):
+        # -S: no site-packages, so no rich. A clear message, not a traceback.
+        r = subprocess.run([sys.executable, "-S", "-I",
+                            str(REPO / "demo.py"), "--help"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("rich is missing: run `uv sync`", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_isolated(self):
+        # -I does not put the script's folder on sys.path (Python 3.11+).
+        r = subprocess.run([sys.executable, "-I", str(REPO / "demo.py"),
+                            "--help"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class OptionsTest(unittest.TestCase):

@@ -38,36 +38,25 @@ jobs:
       - run: uv sync --locked
       - name: Tests as the user
         run: uv run python -m unittest discover -v tests
-      # As root, the test of the drop to the clone's owner runs too.
+      # As root, the tests of the root-only folders run too.
       - name: Tests as root
         run: sudo .venv/bin/python -B -m unittest discover -v tests
 
-  bootstrap:
-    name: Bootstrap smoke test
+  readme:
+    name: README steps
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # As in the README: uv goes to ~/.local/bin, which is not on sudo's PATH.
+      # As in the README: the official installer puts uv in ~/.local/bin.
       - name: Install uv
         shell: bash  # with pipefail, so a failed download fails the step
         run: |
           curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
           ~/.local/bin/uv --version
-      - name: First start under sudo makes .venv
-        run: |
-          test ! -e .venv
-          sudo ./demo.py --help > /dev/null
-          test -x .venv/bin/python
-          if find . ! -user "$(id -u)" | grep .; then
-            echo "Root left the files above in the clone."
-            exit 1
-          fi
-          ./demo.py --help > /dev/null
       - name: The README steps
         run: |
-          rm -rf .venv
           # The runner has ~/.local/bin on PATH; a fresh shell does not.
           export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
           if command -v uv; then
@@ -76,7 +65,8 @@ jobs:
           fi
           export PATH="$HOME/.local/bin:$PATH"   # as in the README
           uv sync
-          sudo ./demo.py --help > /dev/null
+          sudo .venv/bin/python demo.py --help > /dev/null
+          uv run demo.py --help > /dev/null
           if find . ! -user "$(id -u)" | grep .; then
             echo "Root left the files above in the clone."
             exit 1
