@@ -119,8 +119,8 @@ def status_bar(rows, cols, left, kernel):
         return text[:cols].ljust(cols)
     top = row(f" ▶ INSIDE A gVisor SANDBOX     kernel: Linux {kernel}, "
               "gVisor's own kernel, not the host's ")
-    low = row(f" Chromium (Carbonyl), started by systemd as chromium.service "
-              f"· every system call goes to gVisor · q: close "
+    low = row(" Chromium (Carbonyl), started by systemd as chromium.service "
+              "· every system call goes to gVisor · q: close "
               + ("" if left is None else f"· {max(0, left):.0f} s left "))
     return (f"\x1b7\x1b[{rows - 1};1H\x1b[0;1;30;102m{top}"
             f"\x1b[{rows};1H\x1b[0;1;97;48;5;22m{low}\x1b8").encode()

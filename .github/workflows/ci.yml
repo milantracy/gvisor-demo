@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A new push cancels an older run of a pull request, but every master
+  # commit gets a result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.13.16"
+  RUFF_VERSION: "0.17.7"
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ matrix.python }}
+      # --locked fails if uv.lock does not match pyproject.toml.
+      - run: uv sync --locked
+      - name: Tests as the user
+        run: uv run python -m unittest discover -v tests
+      # As root, the test of the drop to the clone's owner runs too.
+      - name: Tests as root
+        run: sudo .venv/bin/python -B -m unittest discover -v tests
+
+  bootstrap:
+    name: Bootstrap smoke test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As in the README: uv goes to ~/.local/bin, which is not on sudo's PATH.
+      - name: Install uv
+        shell: bash  # with pipefail, so a failed download fails the step
+        run: |
+          curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
+          ~/.local/bin/uv --version
+      - name: First start under sudo makes .venv
+        run: |
+          test ! -e .venv
+          sudo ./demo.py --help > /dev/null
+          test -x .venv/bin/python
+          if find . ! -user "$(id -u)" | grep .; then
+            echo "Root left the files above in the clone."
+            exit 1
+          fi
+          ./demo.py --help > /dev/null
+      - name: The README steps
+        run: |
+          rm -rf .venv
+          # The runner has ~/.local/bin on PATH; a fresh shell does not.
+          export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          if command -v uv; then
+            echo "uv is on PATH before the README line."
+            exit 1
+          fi
+          export PATH="$HOME/.local/bin:$PATH"   # as in the README
+          uv sync
+          sudo ./demo.py --help > /dev/null
+          if find . ! -user "$(id -u)" | grep .; then
+            echo "Root left the files above in the clone."
+            exit 1
+          fi
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: ruff
+        run: uvx "ruff@${RUFF_VERSION}" check --output-format=github .
+      - name: shellcheck
+        run: shellcheck tools/chromium.sh

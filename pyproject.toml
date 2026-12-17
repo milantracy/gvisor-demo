@@ -9,3 +9,7 @@ dependencies = ["rich>=13"]
 [tool.uv]
 # Not an installable package: uv only manages the dependencies in .venv.
 package = false
+
+[tool.ruff.lint]
+# Syntax errors and Pyflakes checks only (no style rules).
+select = ["E9", "F"]

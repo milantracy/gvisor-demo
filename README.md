@@ -1,5 +1,7 @@
 # gVisor live demo: startup, checkpoint/restore, density
 
+[![CI](https://github.com/milantracy/gvisor-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/milantracy/gvisor-demo/actions/workflows/ci.yml)
+
 A terminal demo for talks. It starts real gVisor sandboxes on your machine
 and shows the results live. Kata Containers figures are published values
 from `kata_reference.json`. The demo shows the source of each value,

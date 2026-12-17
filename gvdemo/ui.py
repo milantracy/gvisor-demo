@@ -11,7 +11,6 @@ import termios
 import time
 import tty
 
-from rich import box
 from rich.console import Console, Group
 from rich.live import Live
 from rich.live_render import LiveRender
