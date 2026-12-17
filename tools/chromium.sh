@@ -7,10 +7,14 @@
 # Run the systemd scene first. It exports the image to
 # /var/tmp/gvisor-demo/systemd-chromium/rootfs.
 set -euo pipefail
+if [[ $EUID -ne 0 ]]; then
+  echo "Run with sudo." >&2
+  exit 1
+fi
 
 URL=${1:-https://www.youtube.com/watch?v=Aq5WXmQQooo}
 CID=chromium-$$
-WORK=/tmp/gvdemo-chromium-$$
+WORK=$(mktemp -d /tmp/gvdemo-chromium.XXXXXX)
 cd "$(dirname "$0")/.."
 
 r() {
@@ -29,8 +33,13 @@ if [[ ! -x .venv/bin/python ]]; then
   echo "No .venv: run sudo ./demo.py once first." >&2
   exit 1
 fi
-PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -c \
-  "from gvdemo.scenes.systemd import make_systemd_bundle; make_systemd_bundle('$WORK')"
+.venv/bin/python -I -B -c '
+import sys
+sys.path.insert(0, ".")
+from gvdemo.rootdir import root_only_dir
+from gvdemo.scenes.systemd import ROOTFS, make_systemd_bundle
+root_only_dir(ROOTFS.parents[1])
+make_systemd_bundle(sys.argv[1])' "$WORK"
 
 echo "Booting systemd in gVisor…"
 r run --bundle "$WORK/bundles/systemd" -detach "$CID"

@@ -28,6 +28,7 @@ from rich.text import Text
 
 from ..activity import activity
 from ..hostmon import proc_sample, sandbox_procs
+from ..rootdir import root_only_dir
 from ..ui import (FRAME, GV, START, _VIEW, Large, box_title, console, fmt_ms,
                   out, read_answer, scene_live, title, wait_to_start,
                   with_activity)
@@ -151,6 +152,8 @@ def intro_card(kernel):
 
 def ensure_rootfs():
     """Build the images and export the root filesystem, once."""
+    # Root boots this rootfs: no other user may put one there first.
+    root_only_dir(ROOTFS.parents[1])
     if (ROOTFS / "sbin" / "init").exists():
         return
     for image, context in BUILD:
@@ -163,7 +166,7 @@ def ensure_rootfs():
                             str(context)], check=True,
                            stdout=subprocess.DEVNULL)
     with console.status("Exporting the systemd image (first run only)…"):
-        ROOTFS.parent.mkdir(parents=True, exist_ok=True)
+        ROOTFS.parent.mkdir(exist_ok=True)
         tmp = Path(tempfile.mkdtemp(dir=ROOTFS.parent))
         # This becomes "/". With mkdtemp's 0700, user services such as dbus
         # cannot use it.

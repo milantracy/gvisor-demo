@@ -141,6 +141,7 @@ if __name__ == "__main__":
 sys.path.insert(0, str(HERE))  # also works under `python3 -I`
 
 from gvdemo.hostmon import limit_node, remove_cgroup  # noqa: E402
+from gvdemo.rootdir import root_only_dir  # noqa: E402
 from gvdemo.runsc import Runsc  # noqa: E402
 from gvdemo.scenes import SCENES  # noqa: E402
 from gvdemo.activity import activity  # noqa: E402
@@ -158,6 +159,27 @@ def parse_size(text):
     if t and t[-1] in units:
         return int(float(t[:-1]) * units[t[-1]])
     return int(t)
+
+
+def take_lock(workdir):
+    """Lock workdir for this run and return the open lock file.
+
+    Each run deletes all sandboxes in workdir, so allow only one run.
+    """
+    root_only_dir(workdir.parent)
+    lock = open(workdir.parent / f".{workdir.name}.lock", "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.seek(0)
+        pid = lock.read().strip() or "?"
+        lock.close()
+        sys.exit(f"Another demo (pid {pid}) is running. Stop it first.")
+    lock.seek(0)
+    lock.truncate()
+    lock.write(str(os.getpid()))
+    lock.flush()
+    return lock
 
 
 def parse_args(argv=None):
@@ -243,20 +265,7 @@ def main():
     if not scenes or "all" in scenes:
         scenes = list(SCENES)
     ref = json.loads(REFERENCE.read_text()) if REFERENCE.exists() else {}
-    # Each run deletes all sandboxes in the work dir, so allow only one run.
-    lock_path = WORKDIR.parent / f".{WORKDIR.name}.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(lock_path, "a+")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.seek(0)
-        sys.exit(f"Another demo (pid {lock.read().strip() or '?'}) is "
-                 "running. Stop it first.")
-    lock.seek(0)
-    lock.truncate()
-    lock.write(str(os.getpid()))
-    lock.flush()
+    lock = take_lock(WORKDIR)  # noqa: F841 (held until exit)
     cg_name = None
     if not args.no_limit:
         # Reduce a limit that is larger than the host.
