@@ -2,10 +2,12 @@
 
 [![CI](https://github.com/milantracy/gvisor-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/milantracy/gvisor-demo/actions/workflows/ci.yml)
 
-A terminal demo for talks. It starts real gVisor sandboxes on your machine
-and shows the results live. Kata Containers figures are published values
-from `kata_reference.json`. The demo shows the source of each value,
-except the cloud note in the `anywhere` scene.
+A terminal demo for gVisor sandboxes. It starts real sandboxes on your
+Linux host and shows the results live: startup latency, sandbox churn,
+checkpoint and restore, density, and systemd with Chromium in a sandbox.
+Kata Containers figures are published values from `kata_reference.json`,
+each with its source (except the cloud note in the `anywhere` scene). The
+demo runs as root, with Python from a uv `.venv`.
 
 ## Get started
 
@@ -63,13 +65,6 @@ sudo .venv/bin/python demo.py --kiosk      # loop without a presenter, 7 s per s
 sudo .venv/bin/python demo.py --no-limit   # let sandboxes use the full host
 ```
 
-Keys:
-
-| When | Enter | `s` | `r` | `b` | `q` |
-|---|---|---|---|---|---|
-| Before a scene | start | skip | | back | quit |
-| After a scene | next | | run again | back | quit |
-
 Notes:
 
 - The **Behind the scenes** panel shows each runsc command. It is at the
@@ -91,65 +86,18 @@ kernel memory and page cache. It does not apply to the demo's Python
 process or to the first moments of each `runsc` command. The demo reduces
 a limit that is larger than the host.
 
-With `--cpus 8`, sandbox churn peaks at 80/s (172/s on all 32 CPUs).
-
 ## Scenes
 
-| Scene | What it shows | Say |
-|---|---|---|
-| `intro` | The gVisor logo. | "All numbers are measured live on this machine." |
-| `anywhere` | Checks for `/dev/kvm` and vmx/svm. A sandbox boots and prints its kernel version and `dmesg`. | "A microVM can't start on this cloud VM. gVisor can." |
-| `systemd` | systemd boots as PID 1 in a sandbox (see the [blog post](https://gvisor.dev/blog/2026/09/17/systemd-in-gvisor/)). Then press Enter: systemd starts [Carbonyl](https://github.com/fathyb/carbonyl), a terminal Chromium, which plays YouTube. Press `q` to stop it. This sandbox uses the host network (`--network=host`). | "A real init system, booted in under a second. It runs a browser as a service." |
-| `startup` | 200 sandboxes one after another, then 200 at once, with latency histograms. Latency is from `runsc run` until the app prints its first line. | "About 75 ms until a sandbox is ready. 200 at once in about 1.3 s." |
-| `churn` | Workers create and destroy sandboxes for 5 s at 1, 10, 20, 50 and 100 at once. | "Created, ready and gone in about 80 ms. About 145 per second on 16 CPUs." |
-| `cr` | A Python app warms up (128 MiB index). The demo checkpoints it, restores it, then restores 10 copies at once. | "Pay warm-up once. Each copy starts warm in about 110 ms. Kata has no checkpoint command." |
-| `density` | Starts up to 5,000 idle sandboxes in batches and measures each one. It stops about 512 MiB below the memory limit, or at `--density-mem PCT`. | "About 15 MiB per sandbox, against about 138 MB for a Kata VM. Idle sandboxes use no CPU." |
-| `summary` | A table of all results, with sample sizes and sources. | |
-
-## Results on this host
-
-GCE, 32 vCPU, runsc release-20260727, systrap.
-
-| Result | Value |
+| Scene | What it is for |
 |---|---|
-| Startup latency | 78 ms median, p95 88 ms (n=200). 200 at once: all ready in about 1.7 s. |
-| Checkpoint, 128 MiB app | 54 ms (to page cache) |
-| Restore | 109 ms from page cache, 410 ms from disk (`--cr-cold`) |
-| 10 restores at once | 169 ms median, all serving in 208 ms |
-| Private memory per idle sandbox | 15.2 MiB median (n=300) |
-| Host RAM per idle sandbox | 17.8 MiB (PSS 15.6 + kernel 2.3) |
-| Sandbox churn, peak | About 145/s with 20 at once (16-CPU limit) |
-| Idle CPU per sandbox | 0 millicores (0 context switches in 10 s) |
-
-## Caveats
-
-- **Kata was not measured.** This host has no nested virtualization. The
-  startup scene shows no Kata value until one is measured.
-- **Memory uses the Kata source's metric**: private dirty pages. The
-  density projection compares gVisor host RAM (with kernel memory) to Kata
-  private memory. This favours Kata. The projection counts only memory,
-  not CPU, PIDs or disk. The Kata source writes "MB", and the demo shows
-  its value as published.
-- **Restore reads from the page cache by default.** `--cr-cold` drops the
-  page cache first. This slows the host for a short time.
-- **We chose the warm-up in `cr`.** The speed-up depends on the size of
-  the app's index (128 MiB). The app runs the host's `/usr/bin/python3`,
-  from the host's `/usr` mounted read-only.
-- **The workload is small**: busybox with `--network=none`. Real images and
-  networks add time for both runtimes.
-- **These are demo runs, not benchmarks.** For a publication, use n≥32 and
-  confidence intervals.
-- Kata checkpoint status is from its
-  [Limitations.md](https://github.com/kata-containers/kata-containers/blob/main/docs/Limitations.md).
-  Upstream work is in progress
-  ([#13653](https://github.com/kata-containers/kata-containers/issues/13653)).
-
-## TODO
-
-- Measure Kata startup (QEMU and Cloud Hypervisor) on a KVM host with the
-  same busybox bundle. Put the result in `kata_reference.json` as
-  `startup.value_ms` with its `source`. Measure Kata memory again the same
-  way.
+| `intro` | Opens the talk with the gVisor logo. All numbers after it are measured live on this host. |
+| `anywhere` | Shows that gVisor runs where a microVM cannot, such as a cloud VM without nested virtualization. The demo checks for `/dev/kvm` and vmx/svm, then boots a sandbox that prints its kernel version and `dmesg`. |
+| `systemd` | Shows that a real init system runs in a sandbox. systemd boots as PID 1 (see the [blog post](https://gvisor.dev/blog/2026/09/17/systemd-in-gvisor/)). Press Enter: systemd starts [Carbonyl](https://github.com/fathyb/carbonyl), a terminal Chromium, as a service and plays YouTube. Press `q` to stop it. This sandbox uses the host network (`--network=host`). |
+| `startup` | Shows how fast a sandbox is ready. 200 sandboxes start one after another, then 200 at once, with latency histograms. Latency is from `runsc run` until the app prints its first line. |
+| `churn` | Shows how many sandboxes a host can create and destroy per second. Workers run for 5 s at 1, 10, 20, 50 and 100 sandboxes at once. |
+| `cr` | Shows that checkpoint and restore skip the warm-up. A Python app builds a 128 MiB index. The demo checkpoints it, restores it, then restores 10 copies at once. Kata has no checkpoint command (see its [Limitations.md](https://github.com/kata-containers/kata-containers/blob/main/docs/Limitations.md)). |
+| `density` | Shows how many idle sandboxes fit on one host and what each one costs, against a Kata VM. Up to 5,000 sandboxes start in batches. The ramp stops about 512 MiB below the memory limit, or at `--density-mem PCT`. |
+| `summary` | Ends with a table of all results, with sample sizes and sources. |
 
 ## How density is measured
 
@@ -167,7 +115,6 @@ start.
 
 The demo measures startup on a busy host with probes, not with the ramp.
 Parallel starts wait on a kernel lock: `pivot_root` holds `namespace_sem`
-and walks all host threads. Probe results: 78–86 ms with 200 sandboxes
-running, 104 ms with 1000.
+and walks all host threads.
 
 Run `uv run demo.py --help` for all options.
