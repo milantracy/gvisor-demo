@@ -187,8 +187,11 @@ def parse_args(argv=None):
     # longer option (--runs would match --runsc).
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    # Python 3.12 rejects a list default with choices. No scenes means all.
-    ap.add_argument("scenes", nargs="*", choices=["all", *SCENES])
+    # No choices=: Python 3.10 and 3.11 check an empty list against them and
+    # fail. No scenes means all.
+    names = ["all", *SCENES]
+    ap.add_argument("scenes", nargs="*", metavar="SCENE",
+                    help="one of: " + ", ".join(names))
     ap.add_argument("--runsc", default=shutil.which("runsc") or "runsc")
     ap.add_argument("--platform", default=None, help="runsc --platform")
     ap.add_argument("--cr-mb", type=int, default=128,
@@ -243,7 +246,12 @@ def parse_args(argv=None):
                     help="run the scenes in a loop, unattended, moving on "
                          f"after {KIOSK_DELAY_S} s on each finished scene; "
                          "Ctrl-C stops")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    bad = [s for s in args.scenes if s not in names]
+    if bad:
+        ap.error(f"unknown scene: {', '.join(bad)} (choose from "
+                 f"{', '.join(names)})")
+    return args
 
 
 def main():

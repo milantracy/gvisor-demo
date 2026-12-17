@@ -40,6 +40,16 @@ class OptionsTest(unittest.TestCase):
             self.assertEqual(e.exception.code, 2)
             self.assertIn("unrecognized arguments", err.getvalue())
 
+    def test_scenes(self):
+        self.assertEqual(demo.parse_args([]).scenes, [])  # all scenes
+        self.assertEqual(demo.parse_args(["intro", "cr"]).scenes,
+                         ["intro", "cr"])
+        with contextlib.redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(SystemExit) as e:
+            demo.parse_args(["intro", "nope"])
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("unknown scene: nope", err.getvalue())
+
     def test_code_reads_only_known_options(self):
         # A scene that reads a removed option fails only when it runs.
         known = set(vars(demo.parse_args([])))
