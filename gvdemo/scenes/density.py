@@ -24,8 +24,17 @@ from ..ui import (FRAME, GV, KATA, bar, box_title, console, fmt_cpu, fmt_ms,
 BRAILLE_DOT = (0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80)
 
 # The ramp stops with this much memory free. Starting sandboxes (up to
-# --parallel at once) use more memory, and at the limit the kernel kills them.
+# PARALLEL at once) use more memory, and at the limit the kernel kills them.
 FULL_MARGIN = 512 * 2**20
+
+# At 1,500 sandboxes, batches of 100 with 1 probe took 34 s.
+# Batches of 20 with 3 probes took 46 s.
+# More workers help little: pivot_root uses a host-wide kernel lock.
+STEP = 100  # sandboxes per batch
+PARALLEL = 32  # sandboxes starting at the same time
+PROBES = 1  # one-at-a-time start probes after each batch
+SAMPLE_S = 0.5  # seconds between samples
+IDLE_S = 5  # seconds to watch the sandboxes idle after the ramp
 
 PHASES = {"starting": "Starting sandboxes", "all idle": "All idle",
           "tearing down": "Tearing down", "done": "Finished"}
@@ -52,7 +61,7 @@ def run(rs, ref, args, results):
                   if settled else "baseline: host memory still moving after "
                   f"{waited:.0f} s")
     # Do not count the probe sandboxes.
-    sampler = Sampler(rs.root, args.sample_interval,
+    sampler = Sampler(rs.root, SAMPLE_S,
                       include=lambda cid: not cid.startswith("probe"))
 
     def body():
@@ -85,7 +94,7 @@ def run(rs, ref, args, results):
             legend.append("⣿ ", style=BOX[key])
             legend.append(f"{word}   ", style="bright_white")
         legend.append("each dot is one sandbox   ·   ramp "
-                      f"{rate}, {args.parallel} sandbox starts at once",
+                      f"{rate}, {PARALLEL} sandbox starts at once",
                       style="bright_white")
         legend.no_wrap, legend.overflow = True, "ellipsis"
         head = Table.grid(expand=True)
@@ -271,12 +280,12 @@ def run(rs, ref, args, results):
         return (sampler.base_avail - available_kib()) / 1024
 
     def probe():
-        """Start args.probes sandboxes one at a time."""
-        activity.note(f"probe: {args.probes} single starts, timed, with "
+        """Start PROBES sandboxes one at a time."""
+        activity.note(f"probe: {PROBES} single starts, timed, with "
                       f"{state['n']} sandboxes running")
         # Fixed-width IDs, so no ID is a prefix of another.
         ms = [time_to_ready(rs, pb, f"probe{len(probes):04d}-{i:03d}")
-              for i in range(args.probes)]
+              for i in range(PROBES)]
         ms = [x for x in ms if x]
         if ms:
             probes.append((state["n"], ms, time.monotonic() - sampler.t0))
@@ -300,10 +309,10 @@ def run(rs, ref, args, results):
             # batch smaller if it would go past the memory mark.
             mark = args.density_mem or 100
             state["mem0"] = used0 = memory_use()[0]
-            with ThreadPoolExecutor(args.parallel) as ex:
+            with ThreadPoolExecutor(PARALLEL) as ex:
                 while state["n"] < args.density:
                     used, cap = memory_use()
-                    size = min(args.step, args.density - state["n"])
+                    size = min(STEP, args.density - state["n"])
                     if state["n"]:
                         each = max(1, (used - used0) / state["n"])
                         limit = cap * mark / 100
@@ -320,7 +329,7 @@ def run(rs, ref, args, results):
                     batch = [f"d{next(ids):05d}" for _ in range(size)]
                     state["batches"].append(time.monotonic() - sampler.t0)
                     activity.note(f"batch: start {len(batch)} sandboxes, "
-                                  f"{args.parallel} at a time")
+                                  f"{PARALLEL} at a time")
                     t0 = time.monotonic()
                     futs = [ex.submit(start, c) for c in batch]
                     try:
@@ -354,11 +363,11 @@ def run(rs, ref, args, results):
                     ram = now
             state["phase"] = "all idle"
             state["idle_t"] = time.monotonic() - sampler.t0
-            activity.note(f"all idle: watching for {args.idle_window:g} s")
+            activity.note(f"all idle: watching for {IDLE_S:g} s")
             ev(f"all {state['n']} started; idle from here, watching for "
-               f"{args.idle_window:g} s")
+               f"{IDLE_S:g} s")
             idle_from = len(sampler.snapshot()[0])
-            end = time.monotonic() + args.idle_window
+            end = time.monotonic() + IDLE_S
             while time.monotonic() < end:
                 live.update(render())
                 time.sleep(0.1)

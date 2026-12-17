@@ -82,7 +82,7 @@ def scene_live(render, refresh_per_second=8):
     finally:
         _VIEW["live"] = False
         console.print(LiveRender(render(), vertical_overflow="ellipsis"))
-ACTIVITY = {"mode": "auto", "width": None}  # mode: auto | side | bottom | off
+ACTIVITY = {"mode": "auto"}  # mode: auto | side | bottom | off
 
 
 def out(*renderables):
@@ -96,7 +96,7 @@ def _layout():
     if mode == "auto":
         mode = "side" if console.width >= 170 else "bottom"
     # The scene keeps 130 columns. The panel gets the rest, 56 to 90.
-    side_w = ACTIVITY["width"] or max(56, min(90, console.width - 131))
+    side_w = max(56, min(90, console.width - 131))
     return mode, side_w
 
 

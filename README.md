@@ -134,9 +134,9 @@ GCE, 32 vCPU, runsc release-20260727, systrap.
   its value as published.
 - **Restore reads from the page cache by default.** `--cr-cold` drops the
   page cache first. This slows the host for a short time.
-- **We chose the warm-up in `cr`.** The speed-up depends on `--cr-mb`.
-  The app runs the host's `/usr/bin/python3`, from the host's `/usr`
-  mounted read-only.
+- **We chose the warm-up in `cr`.** The speed-up depends on the size of
+  the app's index (128 MiB). The app runs the host's `/usr/bin/python3`,
+  from the host's `/usr` mounted read-only.
 - **The workload is small**: busybox with `--network=none`. Real images and
   networks add time for both runtimes.
 - **These are demo runs, not benchmarks.** For a publication, use n≥32 and
@@ -155,8 +155,7 @@ GCE, 32 vCPU, runsc release-20260727, systrap.
 
 ## How density is measured
 
-A sampler measures each sandbox every `--sample-interval` seconds
-(default 0.5). It stops `--idle-window` seconds (default 5) after the last
+A sampler measures each sandbox every 0.5 s. It stops 5 s after the last
 start.
 
 | Metric | Source |
@@ -166,7 +165,7 @@ start.
 | Host RAM | Drop in `MemAvailable` plus per-CPU free pages (`/proc/zoneinfo`), divided by sandboxes. `MemAvailable` alone drifts by up to 500 MiB after a burst of starts. |
 | Kernel memory | Change in `PageTables + Slab + KernelStack` |
 | CPU | `/proc/<pid>/task/*/schedstat` |
-| Startup latency, busy host | `--probes` single starts after each batch |
+| Startup latency, busy host | One single start after each batch |
 
 The demo measures startup on a busy host with probes, not with the ramp.
 Parallel starts wait on a kernel lock: `pivot_root` holds `namespace_sem`

@@ -194,12 +194,9 @@ def parse_args(argv=None):
                     help="one of: " + ", ".join(names))
     ap.add_argument("--runsc", default=shutil.which("runsc") or "runsc")
     ap.add_argument("--platform", default=None, help="runsc --platform")
-    ap.add_argument("--cr-mb", type=int, default=128,
-                    help="checkpoint/restore: size of the app's in-memory "
-                         "index, MiB (sets its warm-up time)")
     ap.add_argument("--cr-cold", action="store_true",
                     help="restore from disk: drop the host page cache first")
-    ap.add_argument("--restores", "--clones", dest="clones", type=int,
+    ap.add_argument("--restores", type=int,
                     default=10, help="checkpoint/restore: copies restored "
                                      "at once from one image")
     ap.add_argument("--density", type=int, default=5000,
@@ -209,20 +206,6 @@ def parse_args(argv=None):
                          "the memory limit (or of host RAM with --no-limit), "
                          "and say so on screen; without it the ramp fills "
                          "the memory, stopping just short of the limit")
-    # At 1,500 sandboxes, batches of 100 with 1 probe took 34 s.
-    # Batches of 20 with 3 probes took 46 s.
-    # More workers help little: pivot_root uses a host-wide kernel lock.
-    ap.add_argument("--step", type=int, default=100,
-                    help="density: sandboxes per batch")
-    ap.add_argument("--parallel", type=int, default=32,
-                    help="density: sandboxes starting at the same time")
-    ap.add_argument("--probes", type=int, default=1,
-                    help="density: one-at-a-time start probes after each "
-                         "batch")
-    ap.add_argument("--sample-interval", type=float, default=0.5,
-                    help="seconds between density samples")
-    ap.add_argument("--idle-window", type=float, default=5,
-                    help="seconds to watch the sandboxes idle after the ramp")
     ap.add_argument("--cpus", type=int, default=16, metavar="N",
                     help="limit all sandboxes to N CPUs, like a smaller node "
                          "(default 16)")
@@ -239,9 +222,6 @@ def parse_args(argv=None):
                     default="auto",
                     help="behind-the-scenes panel: beside the scene when the "
                          "terminal is 170+ columns (auto), side, bottom, off")
-    ap.add_argument("--activity-width", type=int, metavar="N",
-                    help="width of the side panel (default: what is left "
-                         "beyond 130 columns, 56 to 90)")
     ap.add_argument("--kiosk", action="store_true",
                     help="run the scenes in a loop, unattended, moving on "
                          f"after {KIOSK_DELAY_S} s on each finished scene; "
@@ -268,7 +248,6 @@ def main():
     START["wait"] = not args.kiosk
     ACTIVITY["mode"] = args.activity
     TITLE["large"] = args.title_size == "large"
-    ACTIVITY["width"] = args.activity_width
     scenes = args.scenes
     if not scenes or "all" in scenes:
         scenes = list(SCENES)

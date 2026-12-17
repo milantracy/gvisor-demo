@@ -19,6 +19,7 @@ from ..ui import (FRAME, GV, bar, box_title, console, fmt_ms, fmt_spread, out,
                   scene_live, title, wait_to_start, with_activity)
 
 TICK_S = 0.5  # the app counts one "request" per tick
+INDEX_MB = 128  # size of the app's in-memory index (sets its warm-up time)
 
 # The app imports libraries and builds a {mb} MiB index, which takes some
 # seconds. The count and the index are only in memory. A restored copy that
@@ -179,7 +180,7 @@ def run(rs, ref, args, results):
               "Warm an app once, checkpoint it, then restore from the "
               "snapshot"))
     b = make_bundle(rs.workdir, "cr",
-                    APP.format(mb=args.cr_mb, tick=TICK_S), python=True)
+                    APP.format(mb=INDEX_MB, tick=TICK_S), python=True)
     logs = rs.workdir / "logs"
     logs.mkdir(exist_ok=True)
     img = rs.workdir / "image"
@@ -274,7 +275,7 @@ def run(rs, ref, args, results):
         log = logs / "original.log"
         rows["original"] = {"how": "cold start", "log": log}
         activity.note(f"app warms up: Python imports its libraries, then "
-                      f"builds a {args.cr_mb} MiB index")
+                      f"builds a {INDEX_MB} MiB index")
         for attempt in (1, 2):
             t0 = time.monotonic()
             with open(log, "w") as f:
@@ -329,8 +330,8 @@ def run(rs, ref, args, results):
         # 4. Many restores at once. Use fixed-width IDs: runsc rejects an ID
         # as "ambiguous" if another ID starts with it (restore-1, restore-10).
         # This is also why the single restore is "restore-one".
-        w = len(str(args.clones))
-        names = [f"restore-{i + 1:0{w}d}" for i in range(args.clones)]
+        w = len(str(args.restores))
+        names = [f"restore-{i + 1:0{w}d}" for i in range(args.restores)]
         t0 = time.monotonic()
         with ThreadPoolExecutor(len(names)) as ex:
             futs = [ex.submit(restore, n,
@@ -356,4 +357,4 @@ def run(rs, ref, args, results):
                      "restore_ms": r, "restore_from": where[0],
                      "clone_ms": clone_ms,
                      "clone_median_ms": statistics.median(clone_ms),
-                     "clone_wall_ms": wall, "working_set_mib": args.cr_mb}
+                     "clone_wall_ms": wall, "working_set_mib": INDEX_MB}

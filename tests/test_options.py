@@ -13,7 +13,9 @@ sys.path.insert(0, str(REPO))
 import demo  # noqa: E402
 
 REMOVED = ["--workdir", "--reference", "--runs", "--burst", "--churn-levels",
-           "--churn-seconds"]
+           "--churn-seconds", "--cr-mb", "--clones", "--step", "--parallel",
+           "--probes", "--sample-interval", "--idle-window",
+           "--activity-width"]
 
 
 def args_reads():
